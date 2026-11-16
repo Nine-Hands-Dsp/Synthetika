@@ -61,7 +61,7 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "int1",      "Interval 1",     learnSelector },
         { "int2",      "Interval 2",     learnSelector },
         { "order",     "Effect Order",   learnSelector },
-        { "footswitch","Footswitch",     learnFootswitch },
+        { "footswitch","Bypass",     learnFootswitch },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -188,7 +188,7 @@ void SynthetikaProcessor::timerCallback()
 //==============================================================================
 void SynthetikaProcessor::handleMidi (MidiBuffer& midi)
 {
-    const bool latching = raw[rMidiFs]->load() < 0.5f;
+    const bool latching = true;                     // footswitchs MIDI : 127 = on / 0 = off (menu final)
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
@@ -254,12 +254,6 @@ void SynthetikaProcessor::handleMidi (MidiBuffer& midi)
                 continuous (lsbOf, (float) (ramps[lsbOf].msb * 128 + v) / 16383.0f);       // CC 14 bits
                 ++midiCounter;
             }
-        }
-        else if (m.isProgramChange())
-        {
-            const int pc = m.getProgramChangeNumber();
-            if (pc < getNumFactoryPresets()) pendingProgram = pc;
-            ++midiCounter;
         }
     }
     midi.clear();

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "NineHandsUserPresets.h"
 #include "BinaryData.h"
 #include "WigaWindowSize.h"
 #include "NineHandsGlow.h"
@@ -929,6 +930,12 @@ void SynthetikaEditor::askDeletePreset()
 //==============================================================================
 // Menu clic droit (design d'Octopus, ouvert la ou on clique)
 //==============================================================================
+static String learnLabel (const String& n)                          // libelles du menu MIDI : majuscule au premier mot seulement
+{
+    if (n == "Pre / Post") return "Pre/Post";
+    return n.substring (0, 1) + n.substring (1).toLowerCase();
+}
+
 PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
 {
     using namespace NineHandsMenu;
@@ -948,34 +955,27 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
     }
 
     addHeader (menu, menuLnf.f, icoPedal, amber, "Synthetika", "Guitar synth  v" + String (JucePlugin_VersionString));
-    PopupMenu factory, load;
+    PopupMenu factory;
     for (int i = 0; i < SynthetikaProcessor::getNumFactoryPresets(); ++i)
-        factory.addItem (100 + i, String (i + 1) + ". " + SynthetikaProcessor::getFactoryPreset (i).name, true, proc.presetIsFactory() && proc.getCurrentProgram() == i);
+        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + SynthetikaProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.presetIsFactory() && proc.getCurrentProgram() == i);
     menu.addSubMenu ("Factory presets", factory);
-    const auto users = proc.userPresetNames();
-    for (int i = 0; i < users.size(); ++i) load.addItem (2000 + i, users[i], true, ! proc.presetIsFactory() && proc.presetName() == users[i]);
-    if (users.isEmpty()) load.addItem (1999, "(no user preset yet)", false);
-    menu.addSubMenu ("Load user preset", load);
-    menu.addItem (90, "Save user preset...");
+    NineHandsUserPresets::addMenus (menu, JucePlugin_Name, 2100, 2200, -1);      // presets utilisateur User 1-9 (fichier commun)
     menu.addSeparator();
 
     PopupMenu order;
+    order.addSectionHeader ("Effect order");
     if (auto* c = dynamic_cast<AudioParameterChoice*> (proc.apvts.getParameter ("order")))
         for (int i = 0; i < c->choices.size(); ++i) order.addItem (60 + i, c->choices[i], true, c->getIndex() == i);
-    menu.addSubMenu ("Effect order", order);
+    menu.addSubMenu ("Settings", order);
     menu.addSeparator();
 
     PopupMenu midi;
     midi.addSectionHeader ("MIDI Learn");
     for (int i = 0; i < SynthetikaProcessor::numLearn; ++i)
-        midi.addItem (1000 + i, "Learn: " + String (SynthetikaProcessor::learnDef (i).name) + "  (" + ccText (i) + ")", true, lt == i);
+        NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + learnLabel (SynthetikaProcessor::learnDef (i).name) + " (" + ccText (i) + ")", (i == 25) ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
     midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
     midi.addItem (1201, "Clear all MIDI assignments");
-    midi.addSeparator();
-    NineHandsWindow::addMidiFootswitchMode (midi, proc.plain ("midiFsMode") < 0.5f);
-    midi.addSeparator();
-    NineHandsWindow::addProgramChangeInfo (midi);
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
@@ -1002,7 +1002,8 @@ void SynthetikaEditor::showContextMenu (int learnIdx)
             else if (r >= 60 && r < 66) ed.setChoice ("order", r - 60);
             else if (r == 90) ed.askSavePreset();
             else if (r >= 100 && r < 1000) pr.applyFactoryPreset (r - 100);
-            else if (r >= 2000 && r < 2000 + users.size()) pr.loadUserPreset (users[r - 2000]);
+            else if (r > 2100 && r < 2110) NineHandsUserPresets::load (pr, JucePlugin_Name, r - 2100);
+            else if (r > 2200 && r < 2210) NineHandsUserPresets::save (pr, JucePlugin_Name, r - 2200, { "footswitch", "midiFsMode" });
             else if (r >= 1000 && r < 1000 + SynthetikaProcessor::numLearn) pr.learnTarget.store (r - 1000);
             else if (r >= 1100 && r < 1100 + SynthetikaProcessor::numLearn) pr.ccMap[r - 1100].store (-1);
             else if (r == 1200) pr.learnTarget.store (-1);

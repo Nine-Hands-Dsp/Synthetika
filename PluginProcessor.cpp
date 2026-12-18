@@ -443,6 +443,7 @@ void SynthetikaProcessor::setStateInformation (const void* data, int size)
                 const int hs[3] = { 495, 557, 743 };
                 for (int i = 0; i < 3; ++i) if (uiHeight.load() > 0 && std::abs (uiHeight.load() - hs[i]) <= 2) idx = i;
                 uiSizeIdx = juce::jlimit (-1, 2, (int) state.getProperty ("uiSize", idx));
+                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
             }
             apvts.replaceState (state);
             setName (state.getProperty ("presetName", "Future Funk").toString(), (int) state.getProperty ("presetFactory", 0));

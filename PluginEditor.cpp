@@ -394,12 +394,14 @@ void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
         {
             const bool sel = i == mode;
             const auto c = Point<float> (layout::modeX, layout::modeY[i]);
+            g.setOpacity (1.0f);   // JUCE dessine les images avec l'opacité de la dernière couleur : on la remet à 100 %
             g.drawImage (sel ? keyModeDn : keyModeUp, centred (c, layout::modeSprW, layout::modeSprH));
             g.setColour (ink);
             g.fillPath (modeLabel[i], AffineTransform::translation (c.x + (sel ? 1.0f : 0.0f), c.y + (sel ? 1.2f : 0.0f)));
         }
         const int pos = roundToInt (proc.plain ("distPos"));
         const bool pre = pos != 1, post = pos != 0;
+        g.setOpacity (1.0f);
         g.drawImage (pre ? swPPOn : swPPOff, centred (layout::ppPos[0], layout::ppSprW, layout::ppSprH));
         g.drawImage (post ? swPPOn : swPPOff, centred (layout::ppPos[1], layout::ppSprW, layout::ppSprH));
     }
@@ -532,6 +534,7 @@ void SynthetikaEditor::paint (Graphics& g)
             g.setColour (Colours::black.withAlpha (0.35f));
             g.fillRoundedRectangle (r.translated (dx + 4, 6).reduced (2), 10);
         }
+        g.setOpacity (1.0f);   // JUCE dessine les images avec l'opacité de la dernière couleur : on la remet à 100 % (colonne déplacée à 35 %)
         g.drawImage (im, r.translated (dx, 0));
         drawPrint (g, m, dx);
         drawModuleControls (g, m, dx);
@@ -899,6 +902,7 @@ void SynthetikaEditor::askSavePreset()
 {
     auto* aw = new AlertWindow ("Save preset", "Name of the user preset:", MessageBoxIconType::NoIcon, this);
     aw->addTextEditor ("name", proc.presetIsFactory() ? proc.presetName() + " (user)" : proc.presetName());
+    if (auto* te = aw->getTextEditor ("name")) te->setLookAndFeel (&menuLnf);   // clic droit : menu standard du plugin
     aw->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
     aw->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
     aw->enterModalState (true, ModalCallbackFunction::create ([safe = Component::SafePointer<SynthetikaEditor> (this), aw] (int r)

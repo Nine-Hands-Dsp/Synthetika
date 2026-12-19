@@ -2,3 +2,4 @@ build/
 *.wav
 .DS_Store
 __pycache__/
+docs/*.pdf

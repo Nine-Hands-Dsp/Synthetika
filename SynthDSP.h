@@ -57,6 +57,48 @@ struct Svf            // filtre a variables d'etat (TPT, Zavalishin) : passe-bas
     void reset() { ic1 = ic2 = 0; }
 };
 
+struct Biquad         // filtres RBJ (forme transposee II) : pente, cloche, passe-bas / passe-haut du 2e ordre
+{
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    float run (float x) { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
+    void reset() { z1 = z2 = 0; }
+    void norm (float a0, float B0, float B1, float B2, float A1, float A2) { b0 = B0 / a0; b1 = B1 / a0; b2 = B2 / a0; a1 = A1 / a0; a2 = A2 / a0; }
+    void lp (float hz, float q, float sr) { const float w = kTwoPi * std::min (hz, 0.45f * sr) / sr, c = std::cos (w), al = std::sin (w) / (2 * q); norm (1 + al, (1 - c) * 0.5f, 1 - c, (1 - c) * 0.5f, -2 * c, 1 - al); }
+    void hp (float hz, float q, float sr) { const float w = kTwoPi * std::min (hz, 0.45f * sr) / sr, c = std::cos (w), al = std::sin (w) / (2 * q); norm (1 + al, (1 + c) * 0.5f, -(1 + c), (1 + c) * 0.5f, -2 * c, 1 - al); }
+    void peak (float hz, float q, float db, float sr)
+    {
+        const float A = std::pow (10.0f, db / 40.0f), w = kTwoPi * std::min (hz, 0.45f * sr) / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
+        norm (1 + al / A, 1 + al * A, -2 * c, 1 - al * A, -2 * c, 1 - al / A);
+    }
+};
+
+// chorus stereo facon BBD (Juno / CE-2) : deux lignes de retard modulees en opposition de phase (gauche / droite),
+// interpolation d'Hermite, couleur analogique (passe-haut 120 Hz pour garder le grave au centre, passe-bas 8 kHz,
+// legere saturation du BBD) ; LFO sinus lent, profondeur 0,4 a 3,6 ms autour de 8 ms
+struct Chorus
+{
+    std::vector<float> buf; int w = 0; float sr = 48000, ph = 0; Biquad hp, lpL, lpR;
+    void prepare (float s) { sr = s; buf.assign (4096, 0.0f); w = 0; ph = 0; hp.hp (120.0f, 0.7f, sr); lpL.lp (8000.0f, 0.6f, sr); lpR = lpL; hp.reset(); lpL.reset(); lpR.reset(); }
+    float tap (float d) const
+    {
+        float pos = (float) w - d; while (pos < 0.0f) pos += (float) buf.size();
+        const int i1 = (int) pos; const float t = pos - (float) i1; const int N = (int) buf.size();
+        const float y0 = buf[(size_t) ((i1 - 1 + N) % N)], y1 = buf[(size_t) (i1 % N)], y2 = buf[(size_t) ((i1 + 1) % N)], y3 = buf[(size_t) ((i1 + 2) % N)];
+        const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * t + c2) * t + c1) * t + y1;
+    }
+    void run (float inL, float inR, float depth, float rate, float& wl, float& wr)
+    {
+        buf[(size_t) w] = hp.run (0.5f * (inL + inR));
+        ph += rate / sr; if (ph >= 1.0f) ph -= 1.0f;
+        const float m = std::sin (kTwoPi * ph), base = 0.0080f * sr, amp = (0.0004f + 0.0032f * depth) * sr;
+        const float dl = base + amp * m, dr = base - amp * m;
+        wl = lpL.run (std::tanh (1.1f * tap (dl)) / 1.1f);
+        wr = lpR.run (std::tanh (1.1f * tap (dr)) / 1.1f);
+        w = (w + 1) % (int) buf.size();
+    }
+};
+
 struct Ladder         // passe-bas 4 poles facon transistor (moteur VINTAGE), saturation douce dans la boucle
 {
     float s[4] {}, g = 0.1f, res = 0.2f;
@@ -91,6 +133,102 @@ struct Osc
         ph += dt; if (ph >= 1.0f) ph -= 1.0f;
     }
 };
+// ------------------------------------------------------------------ octaver (facon OC-2 / POG, independant du synthe)
+// Sans latence : le son de la guitare, filtre autour de sa fondamentale, donne ses passages par zero ; chaque periode
+// recalcule la phase de trois oscillateurs (une octave dessous, deux octaves dessous, une octave dessus) qui restent
+// accroches a la corde cycle par cycle (slides, bends, vibrato suivis sans retard) et prennent son enveloppe.
+// Le filtre d'entree suit la note identifiee par le suivi de hauteur (sinon ~300 Hz) : les harmoniques ne creent
+// pas de faux passages par zero. Seuil a hysteresis relatif a l'enveloppe : le bruit et la fin de note ne declenchent rien.
+struct Octaver
+{
+    void prepare (float sampleRate) { sr = sampleRate; reset(); hp.setHz (18.0f, sr); envRel = std::exp (-1.0f / (0.030f * sr)); envSm = 1.0f - std::exp (-1.0f / (0.004f * sr)); gStep = 1.0f / (0.004f * sr); }
+    void reset()
+    {
+        lp1.reset(); lp2.reset(); hp.reset(); dc.reset(); fc = 300.0f; setCount = 0;
+        env = envPk = envB = 0; y1 = 0; armed = false; sinceCross = 0; pEst = 0; good = 0; phG = ph1 = ph2 = 0; gate = 0; cG = c1 = c2 = 0; corrN = 0;
+    }
+    // x : guitare (mono) ; hintHz : note suivie (0 si aucune) ; l2, l1, lu : niveaux -2, -1, +1 (0..1)
+    float run (float x, float hintHz, float l2, float l1, float lu, bool hold = false)
+    {
+        // filtre de detection, recalcule toutes les 32 echantillons (glissement doux de la coupure)
+        const float want = hintHz > 0.0f ? std::clamp (hintHz * 1.2f, 30.0f, 1200.0f) : 300.0f;
+        fc += 0.15f * (want - fc);
+        if (++setCount >= 32) { setCount = 0; lp1.set (fc, 0.62f, sr); lp2.set (fc, 0.62f, sr); }
+        const float y = lp2.lp (lp1.lp (hp.hp (x)));
+        const float ay = std::abs (y);
+        env = ay > env ? ay : env * envRel;
+        // niveau de la corde (toute la bande) : les octaves ont le volume de la note jouee, pas de sa seule fondamentale
+        const float ax = std::abs (x);
+        envPk = ax > envPk ? ax : envPk * envRel;
+        envB += envSm * (envPk - envB);
+
+        sinceCross += 1.0f;
+        const float h = 0.30f * env;
+        if (y < -h) armed = true;
+        const float hintP = hintHz > 0.0f ? sr / hintHz : 0.0f;
+        // note connue : un passage par zero trop tot (harmonique, attaque) est ignore, on attend la vraie periode
+        const bool early = hintP > 0.0f && sinceCross - 1.0f < 0.72f * hintP;
+        if (armed && y1 < 0.0f && y >= 0.0f && env > 1.0e-4f && early) armed = false;
+        if (armed && y1 < 0.0f && y >= 0.0f && env > 1.0e-4f)
+        {
+            armed = false;
+            const float fr = y1 / (y1 - y);                                     // position fractionnaire du passage
+            float since = sinceCross - 1.0f + fr;                                // periode mesuree (echantillons)
+            const float after = 1.0f - fr;
+            if (hintP > 0.0f && since > 1.5f * hintP) since /= std::round (since / hintP);   // un cycle manque : periode moyenne
+            if (since > sr / 1700.0f && since < sr / 18.0f)
+            {
+                if (hintP > 0.0f && std::abs (since / hintP - 1.0f) > 0.25f) since = hintP;  // mesure aberrante : la note suivie fait foi
+                if (hintP > 0.0f) { pEst = hintP; good = std::max (good, 1); }      // note suivie : sa periode exacte, les passages ne servent qu'a la phase
+                else if (pEst > 0.0f && std::abs (since / pEst - 1.0f) < 0.22f) { pEst += 0.5f * (since - pEst); good = std::min (good + 1, 8); }
+                else { pEst = since; good = (hintP > 0.0f && std::abs (since / hintP - 1.0f) < 0.08f) ? 1 : 0; }   // periode deja confirmee par le suivi
+                // phases recalees sur le passage par zero (guitare a 0) ; la sous-octave garde le demi-cycle (ou le quart
+                // de cycle) le plus proche : jamais de saut, l'ecart restant est rattrape en douceur sur une demi-periode
+                const float tg = after / pEst;
+                auto wrap = [] (float v) { return v - std::floor (v + 0.5f); };
+                if (gate <= 0.0f) { phG = tg; ph1 = 0.5f * tg; ph2 = 0.25f * tg; cG = c1 = c2 = 0.0f; corrN = 0; }
+                else
+                {
+                    const float eG = wrap (tg - phG);
+                    const float e1 = wrap (0.5f * tg - ph1), e1b = e1 - 0.5f * std::round (e1 / 0.5f);
+                    const float e2 = wrap (0.25f * tg - ph2), e2b = e2 - 0.25f * std::round (e2 / 0.25f);
+                    corrN = std::max (1, (int) (0.5f * pEst));
+                    // boucle a verrouillage de phase : avec une note suivie, on ne rattrape qu'une part de l'ecart
+                    // (cordes qui sonnent ensemble = passages par zero qui tremblent) ; sinon on rattrape tout
+                    const float k = hintP > 0.0f ? 0.3f : 1.0f;
+                    cG = k * eG / (float) corrN; c1 = k * e1b / (float) corrN; c2 = k * e2b / (float) corrN;
+                }
+            }
+            sinceCross = after;
+        }
+        y1 = y;
+        // la note vient d'etre identifiee par le suivi : on demarre tout de suite, cale sur le dernier passage par zero
+        if (good == 0 && gate <= 0.0f && hintHz > 0.0f && env > 3.0e-4f)
+        {
+            const float hp0 = sr / hintHz;
+            if (sinceCross < hp0)
+            { pEst = hp0; good = 1; phG = sinceCross / hp0; ph1 = 0.5f * phG; ph2 = 0.25f * phG; corrN = 0; }
+        }
+        const bool valid = ! hold && good >= 1 && pEst > 0.0f && sinceCross < 1.6f * pEst && env > 3.0e-4f;
+        gate = valid ? std::min (1.0f, gate + gStep) : std::max (0.0f, gate - gStep * (hold ? 1.5f : 0.5f));
+        if (pEst <= 0.0f || gate <= 0.0f) return dc.run (0.0f);
+        if (hintP > 0.0f && good > 0) pEst = hintP;
+        const float dt = 1.0f / pEst;
+        phG += dt; ph1 += 0.5f * dt; ph2 += 0.25f * dt;
+        if (corrN > 0) { phG += cG; ph1 += c1; ph2 += c2; --corrN; }
+        phG -= std::floor (phG); ph1 -= std::floor (ph1); ph2 -= std::floor (ph2);
+        // -1 : carre arrondi bien gras (OC-2) ; -2 : plus rond ; +1 : octave propre avec un peu de 2e harmonique
+        const float s1 = std::tanh (2.4f * std::sin (kTwoPi * ph1)) * 1.02f;
+        const float s2 = std::tanh (1.6f * std::sin (kTwoPi * ph2)) * 1.08f;
+        const float u  = 0.88f * std::sin (kTwoPi * 2.0f * phG) + 0.18f * std::sin (kTwoPi * 4.0f * phG);
+        const float a = std::min (0.55f * envB, 1.2f) * gate;
+        return dc.run (a * (l2 * s2 + l1 * s1 + lu * u));
+    }
+    float envPk = 0, envB = 0, envSm = 0.005f, cG = 0, c1 = 0, c2 = 0; int corrN = 0;
+    float sr = 48000.0f, fc = 300.0f, env = 0, envRel = 0.999f, y1 = 0, sinceCross = 0, pEst = 0, phG = 0, ph1 = 0, ph2 = 0, gate = 0, gStep = 0.005f;
+    int setCount = 0, good = 0; bool armed = false;
+    Svf lp1, lp2; OnePole hp; DcBlock dc;
+};
 // ------------------------------------------------------------------ suivi de hauteur monophonique (v1.2)
 // Signal decime vers ~11-12 kHz ; de 28 Hz (basse 5 cordes en Si, guitares 7 et 8 cordes) a 1,6 kHz.
 //  - YIN (difference normalisee cumulee), fenetre adaptee a la note en cours, affinage a pleine resolution ;
@@ -103,14 +241,15 @@ struct Osc
 class PitchTracker
 {
 public:
+    bool busy() const { return identifying; }                               // attaque en cours d'identification
     void prepare (double sampleRate)
     {
         sr = (float) sampleRate;
         dec = std::max (1, (int) std::lround (sampleRate / 11025.0));
         dsr = sr / (float) dec;
-        tauMax = std::min (kTauCap, (int) (dsr / 28.0f));
+        tauMax = std::min (kTauCap, (int) (dsr / 19.5f));
         aa1.set (dsr * 0.42f, 0.54f, sr); aa2.set (dsr * 0.42f, 1.31f, sr);
-        hp.set (20.0f, 0.7f, sr);
+        hp.set (12.0f, 0.7f, sr);
         buf.assign (kBuf, 0.0f); w = 0; cnt = 0; hopCnt = 0; written = 0;
         fbuf.assign (kFBuf, 0.0f); fw = 0;
         freq = 0; conf = 0; lastTau = 0; expTau = 0; identifying = false; identified = false;
@@ -146,7 +285,7 @@ public:
     bool takeIdentified() { const bool r = identified; identified = false; return r; }
 
 private:
-    static constexpr int kBuf = 2048, kTauCap = 470, kHop = 16, kFBuf = 8192;
+    static constexpr int kBuf = 2048, kTauCap = 640, kHop = 16, kFBuf = 8192;
 
     void analyse()
     {
@@ -182,7 +321,9 @@ private:
         const int gHi = guided ? std::min (tauMax - 1, (int) std::min (expTau * 1.036f + 1.0f, aHi) + 1) : 0;
         const int stopMin = identifying ? tauMax : (guided ? gHi + 1 : 0);
 
-        float run = 0.0f, best = 2.0f; int bestTau = -1; bool inDip = false, found = false;
+        // creux evalues a leur minimum interpole (parabole) : une periode qui tombe entre deux echantillons decimes
+        // (ex. 146,8 Hz) n'est plus jugee moins nette que l'octave du dessous, d'ou moins d'erreurs d'octave
+        float run = 0.0f, best = 2.0f; int bestTau = -1; bool found = false;
         int computed = tauMax;
         for (int tau = 1; tau <= tauMax; ++tau)
         {
@@ -192,12 +333,16 @@ private:
             run += s;
             const float v = run > 0.0f ? s * (float) tau / run : 1.0f;
             d[(size_t) tau] = v;
-            if (tau < tauMin) continue;
-            if (! found)
+            const int t = tau - 1;
+            if (t > tauMin && d[(size_t) t] <= d[(size_t) t - 1] && d[(size_t) t] <= v)
             {
-                if (v < 0.13f) { inDip = true; if (v < best) { best = v; bestTau = tau; } }
-                else if (inDip) found = true;                                 // creux de la periode depasse
-                else if (v < best) { best = v; bestTau = tau; }
+                const float pv = pmin (d[(size_t) t - 1], d[(size_t) t], v);
+                d[(size_t) t] = pv;
+                if (! found)
+                {
+                    if (pv < 0.13f) { best = pv; bestTau = t; found = true; }   // premier creux net : la periode
+                    else if (pv < best) { best = pv; bestTau = t; }
+                }
             }
             if (found && tau >= stopMin) { computed = tau; break; }          // le reste n'est utile qu'au guidage / a l'identification
         }
@@ -231,7 +376,10 @@ private:
                 return; }
             if (diffMode) { guidedDiff (gLo, gHi); return; }               // autres cordes encore la : difference avec l'avant-attaque
             // pas de creux pres de la note : seul un changement franc et net (legato plus large) est propose
-            if (bestTau >= tauMin && best < 0.12f) { finish (bestTau, best); if (best < 0.08f) anchorTau = (float) bestTau;
+            // periode commune de cordes qui sonnent ensemble (sous-multiple de la note suivie) : jamais une nouvelle note sans attaque
+            bool subOfCur = false;
+            for (int k = 2; k <= 4 && bestTau > 0; ++k) if (std::abs ((float) bestTau / (expTau * (float) k) - 1.0f) < 0.03f) subOfCur = true;
+            if (! subOfCur && bestTau >= tauMin && best < 0.12f) { finish (bestTau, best); if (best < 0.08f) anchorTau = (float) bestTau;
 #ifdef SYN_DEBUG
                 std::printf ("   global %.1f d %.2f\n", freq, best);
 #endif
@@ -260,18 +408,18 @@ private:
     // ne contient plus que la note qui vient d'etre jouee (les cordes qui sonnaient deja s'annulent) ; son premier creux
     // est la periode de la nouvelle note, meme a l'octave ou a la quinte d'une corde qui sonne encore.
     static constexpr int kW = 96;
-    void sums (long endIdx, int maxT, float* D, float& E) const
+    void sums (long endIdx, int maxT, float* D, float& E, int W = kW) const
     {
         float x[kW + kTauCap + 2];
-        const int n = kW + maxT;
+        const int n = W + maxT;
         for (int i = 0; i < n; ++i) x[i] = buf[(size_t) ((endIdx - n + i) & (kBuf - 1))];
         const float* now = x + maxT;
-        E = 0.0f; for (int j = 0; j < kW; ++j) E += now[j] * now[j];
+        E = 0.0f; for (int j = 0; j < W; ++j) E += now[j] * now[j];
         D[0] = 0.0f;
         for (int tau = 1; tau <= maxT; ++tau)
         {
             const float* past = now - tau; float s = 0.0f;
-            for (int j = 0; j < kW; ++j) { const float e = now[j] - past[j]; s += e * e; }
+            for (int j = 0; j < W; ++j) { const float e = now[j] - past[j]; s += e * e; }
             D[tau] = s;
         }
     }
@@ -284,11 +432,8 @@ private:
     int firstDip (const float* dv, int maxT, int tauMin, float thr = 0.15f) const
     {
         int bt = -1; float bv = 2.0f; bool in = false;
-        for (int tau = tauMin; tau <= maxT; ++tau)
-        {
-            if (dv[tau] < thr) { in = true; if (dv[tau] < bv) { bv = dv[tau]; bt = tau; } }
-            else if (in) break;
-        }
+        for (int tau = tauMin + 1; tau < maxT; ++tau)
+            if (dv[tau] < thr && dv[tau] <= dv[tau - 1] && dv[tau] <= dv[tau + 1]) { in = true; bv = dv[tau]; bt = tau; break; }
         if (in && bt > 0 && bt < maxT - 1)
         {
             for (int k = 4; k >= 2; --k)                                       // sous-harmonique ?
@@ -304,39 +449,77 @@ private:
         for (int tau = tauMin; tau < maxT; ++tau) if (dv[tau] < bv) { bv = dv[tau]; bt = tau; }
         return bv < 0.35f ? bt : -1;
     }
+    static float pmin (float a, float b, float c)                           // minimum de la parabole passant par 3 points
+    {
+        const float den = a - 2.0f * b + c;
+        if (den <= 1e-9f) return b;
+        return std::max (0.0f, b - (a - c) * (a - c) / (8.0f * den));
+    }
+    static void sharpen (float* dv, int maxT)                                // chaque creux remplace par son minimum interpole
+    {
+        for (int t = 2; t < maxT; ++t)
+            if (dv[t] <= dv[t - 1] && dv[t] <= dv[t + 1]) dv[t] = pmin (dv[t - 1], dv[t], dv[t + 1]);
+    }
     static bool isMultiple (int a, int b) { if (b <= 0) return false; const float r = (float) a / (float) b; const int k = (int) std::lround (r); return k >= 2 && std::abs (r - (float) k) < 0.04f * (float) k; }
 
+    // identification en deux temps : d'abord une fenetre courte (4 ms) qui ne rend la note que si elle est sans
+    // ambiguite (creux tres net, deux periodes visibles pour ecarter l'octave du dessous), puis la fenetre normale (8 ms)
+    static constexpr int kWFast = 48;
     void identify()
+    {
+        if (identifyW (kWFast, true)) return;
+        identifyW (kW, false);
+    }
+    bool identifyW (int W, bool fast)
     {
         const int tauMin = std::max (2, (int) (dsr / 1600.0f));
         const long post = written - onsetWritten - (long) (0.001f * dsr);
-        const int maxT = (int) std::min<long> (tauMax, post - kW);
-        if (maxT < tauMin + 3) return;
+        const int maxT = (int) std::min<long> (tauMax, post - W);
+        if (maxT < tauMin + 3) return false;
         if (! preReady)
         {
             const long preEnd = (long) w - (written - onsetWritten) - (long) (0.003f * dsr);
-            sums (preEnd, tauMax, Dnew, Enew); preReady = true;              // reference d'avant l'attaque (validee si la note est identifiee)
+            sums (preEnd, tauMax, Dnew, Enew); sums (preEnd, tauMax, DnewF, EnewF, kWFast); preReady = true;   // references d'avant l'attaque
         }
-        const float* Dp = Dnew; const float Ep = Enew;
+        const float* Dp = fast ? DnewF : Dnew; const float Ep = fast ? EnewF : Enew;
         float Dn[kTauCap + 2], dA[kTauCap + 2], dB[kTauCap + 2], Dd[kTauCap + 2];
         float En = 0.0f;
-        sums ((long) w, maxT, Dn, En);
-        cmnd (Dn, dA, maxT);
+        sums ((long) w, maxT, Dn, En, W);
+        cmnd (Dn, dA, maxT); sharpen (dA, maxT);
         // pas de nouvelle energie : fausse attaque... sauf si le son brut montre une autre note (meme corde, meme force)
         const bool noNewEnergy = En < 1.2f * Ep && Ep > 1e-9f;
         for (int tau = 0; tau <= maxT; ++tau) Dd[tau] = std::max (0.0f, Dn[tau] - Dp[tau]);
-        cmnd (Dd, dB, maxT);
-        const int tA = firstDip (dA, maxT, tauMin, 0.22f), tB = firstDip (dB, maxT, tauMin);
+        cmnd (Dd, dB, maxT); sharpen (dB, maxT);
+        const int tA = firstDip (dA, maxT, tauMin, 0.22f);
+        int tB = firstDip (dB, maxT, tauMin);
+        // la difference s'annule aussi a 2 ou 3 fois la periode de la nouvelle note ; si elle s'annule deja (en valeur
+        // absolue, rapportee a l'energie nouvelle) a la moitie ou au tiers, c'est la note du dessus qui a ete jouee
+        if (tB > 0 && En > Ep)
+        {
+            const float e2 = 2.0f * (En - Ep);
+            for (int k = 3; k >= 2; --k)
+            {
+                const int c0 = (int) std::lround ((float) tB / (float) k);
+                if (c0 - 2 < tauMin) continue;
+                int m = c0; for (int t2 = c0 - 2; t2 <= c0 + 2; ++t2) if (Dd[t2] < Dd[m]) m = t2;
+#ifdef SYN_DEBUG
+                std::printf ("   up? k %d c0 %d m %d Dd %.3g e2 %.3g dB %.3f DdtB %.3g\n", k, c0, m, Dd[m], e2, dB[m], Dd[tB]);
+#endif
+                if (m > c0 - 2 && m < c0 + 2 && Dd[m] < 0.35f * e2 && dB[m] < 0.35f)
+                { tB = m; break; }
+            }
+        }
         if (noNewEnergy)
         {
+            if (fast) return false;
             const bool same = tA > 0 && curTauAtOnset > 0.0f && std::abs ((float) tA / curTauAtOnset - 1.0f) <= 0.03f;
             const bool other = tA > 0 && ! same && dA[tA] < 0.22f;
-            if (! other) { if (same || post > (long) (0.06f * dsr)) identifying = false; return; }
-            if (! (lastChoice == 1 && lastCand > 0 && std::abs ((float) tA / (float) lastCand - 1.0f) < 0.03f)) { lastChoice = 1; lastCand = tA; return; }
+            if (! other) { if (same || post > (long) (0.06f * dsr)) identifying = false; return false; }
+            if (! (lastChoice == 1 && lastCand > 0 && std::abs ((float) tA / (float) lastCand - 1.0f) < 0.03f)) { lastChoice = 1; lastCand = tA; return false; }
             identifying = false; identified = true; diffMode = false; mixContext = false; anchorTau = (float) tA;
             for (int tau = 0; tau <= maxT; ++tau) d[(size_t) tau] = dA[tau];
             finish (tA, dA[tA]);
-            return;
+            return true;
         }
         const bool ringing = Ep > 0.08f * En;
         // la difference doit vraiment s'annuler a la periode trouvee (par rapport a l'energie nouvelle), sinon c'est du bruit
@@ -361,12 +544,17 @@ private:
         else if (bOk && (tA < 0 || isMultiple (tA, tB) || dB[tB] < dA[tA] - 0.05f)) choice = 2;
         else if (tA > 0 && ! (bOk && isMultiple (tA, tB))) choice = 1;
         else if (tCur > 0) { choice = 2; tBuse = tCur; }
-        const bool late = post > (long) (0.100f * dsr);
-        if (choice == 0) { if (late) identifying = false; return; }
+        const bool late = ! fast && post > (long) (0.100f * dsr);
+        if (choice == 0) { if (late) identifying = false; return false; }
         const int tc = choice == 1 ? tA : tBuse;
         // deux analyses concordantes (ou attente trop longue) avant de rendre la note
-        if (! late && ! (lastChoice == choice && lastCand > 0 && std::abs ((float) tc / (float) lastCand - 1.0f) < 0.03f))
-        { lastChoice = choice; lastCand = tc; return; }
+        // creux tres net et deux periodes entieres deja visibles (l'octave du dessous a pu etre ecartee) : une seule analyse
+        const float dTc = choice == 1 ? dA[tc] : dB[tc];
+        // fenetre courte : seulement une note sans ambiguite (creux tres net, deux periodes visibles, l'autre lecture d'accord)
+        const bool sure = fast && ! ringing && choice == 1 && (float) maxT >= 1.3f * (float) tc + 3.0f && dTc < 0.03f;
+        if (fast && ! sure) return false;
+        if (! late && ! sure && ! (lastChoice == choice && lastCand > 0 && std::abs ((float) tc / (float) lastCand - 1.0f) < 0.03f))
+        { lastChoice = choice; lastCand = tc; return false; }
 
 #ifdef SYN_DEBUG
         std::printf ("  IDENT t=%.3f post=%.1fms %s -> %.1f Hz (A %.1f d %.2f, B %.1f d %.2f) Epre/En %.2f\n", (double) written / dsr, 1000.0 * post / dsr,
@@ -383,6 +571,7 @@ private:
                if (tc > 1 && tc < maxT) { const float a = dv[tc - 1], b = dv[tc], c = dv[tc + 1], den = a - 2 * b + c; if (std::abs (den) > 1e-9f) t += std::clamp (0.5f * (a - c) / den, -0.5f, 0.5f); }
                freq = refineDiff (t * (float) dec, written - onsetWritten); conf = 1.0f - std::min (dv[tc], 0.3f); lastTau = tc; shortWin = false; }
         if (freq > 1.0f) anchorTau = dsr / freq;                            // ancre a la hauteur affinee (pas a la periode entiere)
+        return true;
     }
     // suivi guide pendant que les autres cordes sonnent encore (note identifiee par la difference)
     bool guidedDiff (int gLo, int gHi)
@@ -391,7 +580,7 @@ private:
         float Dn[kTauCap + 2], dB[kTauCap + 2], Dd[kTauCap + 2]; float En = 0.0f;
         sums ((long) w, maxT, Dn, En);
         for (int tau = 0; tau <= maxT; ++tau) Dd[tau] = std::max (0.0f, Dn[tau] - Dpre[tau]);
-        cmnd (Dd, dB, maxT);
+        cmnd (Dd, dB, maxT); sharpen (dB, maxT);
         int m = -1;
         for (int t2 = std::max (gLo, 2); t2 < maxT; ++t2)
             if (dB[t2] <= dB[t2 - 1] && dB[t2] <= dB[t2 + 1] && (m < 0 || dB[t2] < dB[m])) m = t2;
@@ -416,7 +605,7 @@ private:
         std::sort (tmp, tmp + k);
         return tmp[k / 2];
     }
-    float Dpre[kTauCap + 2] {}, Dnew[kTauCap + 2] {}; float Epre = 0.0f, Enew = 0.0f, curTauAtOnset = 0.0f, anchorTau = 0.0f; bool preReady = false, diffMode = false;
+    float Dpre[kTauCap + 2] {}, Dnew[kTauCap + 2] {}, DnewF[kTauCap + 2] {}; float EnewF = 0.0f; float Epre = 0.0f, Enew = 0.0f, curTauAtOnset = 0.0f, anchorTau = 0.0f; bool preReady = false, diffMode = false;
     long diffStart = 0; int lastChoice = 0, lastCand = 0;
 
     // affinage a pleine resolution de la note identifiee par la difference (memes fenetres avant / apres l'attaque)
@@ -499,6 +688,7 @@ struct Params
     bool  crushOn = false; float crushHz = 44100, crushBits = 24;
     bool  verbOn = false; float verbMs = 300, verbMix = 0.3f;
     int   order = 0;          // 0 C R V, 1 C V R, 2 R C V, 3 R V C, 4 V C R, 5 V R C
+    bool  octOn = false; float oct2 = 0, oct1 = 0.7f, octUp = 0;   // octaver : niveaux -2 / -1 / +1
     bool  active = true;
 };
 
@@ -524,7 +714,9 @@ public:
         for (auto& v : voices) v.reset ((float) rand01());
         envFast = envSlow = 0; amp = 0; lvlPeak = lvl = 0; gateOn = false; synDc[0].reset(); synDc[1].reset(); fEnv = 0; logF = std::log2 (110.0f); logFTarget = logF; haveNote = false;
         holdN = 0; waitN = 0; onsetN = 0; candVotes = 0; candLog = 0;
-        inHp.set (25.0f, 0.7f, sr); onHp.set (1800.0f, 0.7f, sr); hfFast = hfSlow = 0; hfRing.fill (0.0f); lfRing.fill (0.0f); lfFast = lfSlow = 0; hfPos = hfTick = 0;
+        slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
+        fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
+        inHp.set (15.0f, 0.7f, sr); onHp.set (1800.0f, 0.7f, sr); hfFast = hfSlow = 0; hfRing.fill (0.0f); lfRing.fill (0.0f); lfFast = lfSlow = 0; hfPos = hfTick = 0;
         const int maxD = (int) (sr * 1.15f) + 8;
         for (int c = 0; c < 2; ++c)
         {
@@ -553,6 +745,7 @@ public:
         sVerbMs.reset (sr, 0.08f, 300.f); sVerbM.reset (sr, 0.03f, 0.3f); sActive.reset (sr, 0.015f, 1.0f);
         for (auto& g : modOnG) g.reset (sr, 0.01f, 0.0f);
         for (auto& g : voiceGain) g.reset (sr, 0.02f, 1.0f);
+        octaver.prepare (sr); octG.reset (sr, 0.01f, 0.0f); sOct2.reset (sr, 0.03f, 0.0f); sOct1.reset (sr, 0.03f, 0.0f); sOctU.reset (sr, 0.03f, 0.0f);
         inPeak = outPeak = 0.0f;
         (void) maxBlock;
     }
@@ -566,7 +759,9 @@ public:
         const float y = k + (1.0f - k) * std::tanh ((a - k) / (1.0f - k));
         return x < 0.0f ? -y : y;
     }
-    float trackedHz() const { return haveNote ? std::exp2 (logF) : 0.0f; }
+    float trackedHz() const { return haveNote ? std::exp2 (logF + lead) : 0.0f; }
+    float synthLevel() const { return amp; }
+    bool trackerBusy() const { return tracker.busy(); }
 
     void process (float* const* io, int numCh, int n, const Params& p)
     {
@@ -574,6 +769,7 @@ public:
         sDist.target (p.distGain); sModD.target (p.modDepth); sModM.target (p.modMix);
         sRingHz.target (p.ringHz); sRingM.target (p.ringMix); sCrHz.target (std::min (p.crushHz, 44100.0f)); sBits.target (p.crushBits);
         sVerbMs.target (p.verbMs); sVerbM.target (p.verbMix); sActive.target (p.active ? 1.0f : 0.0f);
+        octG.target (p.octOn ? 1.0f : 0.0f); sOct2.target (p.oct2); sOct1.target (p.oct1); sOctU.target (p.octUp);
         modOnG[0].target (p.modOn ? 1.0f : 0.0f);
         modOnG[1].target (p.synthOn ? 1.0f : 0.0f);
         if (p.verbOn && onG[3].want < 0.5f && onG[3].v <= 0.0f) clearVerb();     // rallumage apres coupure complete : pas d'echo fantome
@@ -588,9 +784,10 @@ public:
         const float atkC = std::exp (-1.0f / (es.attack * sr)), relC = std::exp (-1.0f / (es.release * sr));
         const float fEnvC = std::exp (-1.0f / (es.filterDecay * sr));
         const float lvlAtkC = std::exp (-1.0f / (0.001f * sr)), lvlRelC = std::exp (-1.0f / (0.030f * sr)), lvlSmC = 1.0f - std::exp (-1.0f / (0.004f * sr));
-        const float cutC = std::exp (-1.0f / ((curEng == 3 ? 0.015f : 0.005f) * sr));                 // nouvelle attaque : l'ancienne note se tait en ~5 ms
+        const float cutC = std::exp (-1.0f / ((curEng == 3 ? 0.015f : 0.0025f) * sr));                 // nouvelle attaque : l'ancienne note se tait en ~5 ms
         const float glideC = 1.0f - std::exp (-1.0f / (0.0025f * sr));
-        const float fineC = 1.0f - std::exp (-1.0f / (0.008f * sr));        // 2,5 ms : bends et vibrato suivis sans retard audible
+        const float fineC = 1.0f - std::exp (-1.0f / (0.008f * sr));
+        const float steadyC = 1.0f - std::exp (-1.0f / (0.025f * sr));        // 2,5 ms : bends et vibrato suivis sans retard audible
         const float slowC = 1.0f - std::exp (-1.0f / (0.030f * sr));
         const float hfShortC = 1.0f - std::exp (-1.0f / (0.003f * sr));
         const int hfTickLen = std::max (1, (int) (sr * 0.0007f));
@@ -628,7 +825,7 @@ public:
                 hfSlow = mx; lfSlow = ml;
             }
             const bool pick = (envFast > 0.003f && envFast > 1.9f * envSlow + 0.0015f)
-                           || (hfFast > 2.0e-6f && hfFast > 2.0f * hfSlow + 1.0e-6f)
+                           || (hfFast > 2.0e-6f && hfFast > 1.6f * hfSlow + 1.0e-6f)
                            || (lfFast > 1.0e-5f && lfFast > 1.8f * lfSlow + 2.0e-6f);
             if (pick && onsetN == 0)
             {
@@ -656,7 +853,7 @@ public:
                 const bool ident = tracker.takeIdentified();                    // la note qui vient d'etre jouee, identifiee
                 const float lf = f > 1.0f ? std::log2 (f) : 0.0f;
                 const float jump = std::abs (lf - logFTarget);
-                if (f > 27.0f && f < 1650.0f && c > 0.44f && envFast > 0.0008f)
+                if (f > 19.0f && f < 1650.0f && c > 0.44f && envFast > 0.0008f)
                 {
                     if (std::abs (lf - candLog) < 0.04f) ++candVotes; else candVotes = 1;
                     candLog = lf;
@@ -673,8 +870,8 @@ public:
                     }
                     if (candVotes >= need)
                     {
-                        if (newNote || waitN > 0 || jump > 0.06f) logF = lf;            // la note change d'un coup, sans glissement
-                        if (ident) fEnv = 1.0f;                                          // claquement de filtre sur la note jouee
+                        if (newNote || waitN > 0 || jump > 0.06f) { logF = lf; slope = lead = 0.0f; }   // la note change d un coup, sans glissement
+                        if (ident) { fEnv = 1.0f; noteMax = envFast; }                   // claquement de filtre sur la note jouee
                         logFTarget = lf; haveNote = true; holdN = holdMax; waitN = 0;
                         if (newNote) candVotes = 0;
                     }
@@ -685,7 +882,18 @@ public:
             // justesse : petits ecarts (bruit d'analyse, < 1/3 de demi-ton) lisses sur ~12 ms, vrais mouvements suivis en 2,5 ms
             {
                 const float dl = logFTarget - logF;
-                logF += dl * (std::abs (dl) < 0.012f ? fineC : glideC);
+                const float adl = std::abs (dl);
+                // fin de note (niveau < -20 dB sous la crete de la note) : la mesure devient bruitee, on lisse jusqu'a 30 cents
+                noteMax = std::max (noteMax * 0.99999f, envFast);
+                const bool tail = envFast < 0.1f * noteMax;
+                const float prevLogF = logF;
+                logF += dl * (tail && adl < 0.025f ? steadyC : (adl < 0.004f ? fineC : glideC));   // grain d'analyse lisse ; slides, bends suivis en 2,5 ms
+                // slides et bends : l'analyse a ~8 ms de retard ; quand la hauteur file regulierement dans un sens, on anticipe
+                // ce retard (pente lissee x 8 ms, au plus 40 cents) : le synthe suit le doigt au lieu de trainer derriere
+                const float sl = (logF - prevLogF) * sr;                         // octaves / s
+                slope += slopeC * (sl - slope);
+                const float want = std::abs (slope) > 0.4f && ! tail ? std::clamp (slope * 0.007f, -0.03f, 0.03f) : 0.0f;
+                lead += leadC * (want - lead);
             }
 
             // amplitude : suit l'attaque et le sustain de la corde ; muette tant que la nouvelle hauteur n'est pas connue
@@ -698,8 +906,11 @@ public:
             if (! haveNote) gateOn = false;
             else if (holdN > 0 || lvl > 0.0030f) gateOn = true;
             else if (lvl < 0.0014f) gateOn = false;
-            const float target = (gateOn && waitN == 0) ? lvlC : 0.0f;
-            amp = target > amp ? target + (amp - target) * atkC : target + (amp - target) * (waitN > 0 ? cutC : relC);
+            // nouvelle attaque pendant qu'une note sonne : l'ancienne note se tait en ~5 ms (jamais sa hauteur sur la
+            // nouvelle attaque), l'attaque de la guitare comble le temps d'identification, puis la nouvelle note part
+            const bool swapping = haveNote && curEng != 3 && tracker.busy();
+            const float target = (gateOn && waitN == 0 && ! swapping) ? lvlC : 0.0f;
+            amp = target > amp ? target + (amp - target) * atkC : target + (amp - target) * ((waitN > 0 || swapping) ? cutC : relC);
             fEnv *= fEnvC;
 
             // ---- synthe
@@ -714,14 +925,17 @@ public:
             const int eng = curEng;
             if (synOn > 0.0001f && haveNote && amp > 1.0e-6f)
             {
-                const float det = std::exp2 (depth * 32.0f / 1200.0f);
-                const float mm = mmRaw;                                         // suit l'interrupteur en fondu : pas de saut
+                // desaccord des copies anime par un LFO lent (0,37 Hz, +/-25 %) : chorus vivant, sans battement fige
+                modLfo += 0.37f / sr; if (modLfo >= 1.0f) modLfo -= 1.0f;
+                // copies desaccordees discretes (14 cents max) : l'ampleur vient du chorus BBD plus bas
+                const float det = std::exp2 (depth * 14.0f / 1200.0f * (1.0f + 0.25f * std::sin (kTwoPi * modLfo)));
+                const float mm = 0.5f * mmRaw;                                  // suit l'interrupteur en fondu : pas de saut
                 const float semis[3] = { 0.0f, (float) p.int1, (float) p.int2 };
                 float c = 0, fl = 0, sh = 0;
                 for (int v = 0; v < 3; ++v)
                 {
                     if (vg[v] < 0.0001f) continue;
-                    const float f = std::exp2 (logF + semis[v] / 12.0f);
+                    const float f = std::exp2 (logF + lead + semis[v] / 12.0f);
                     float cc, ff, ss;
                     voices[(size_t) v].render (eng, f, det, mm > 0.0001f, sr, amp, fEnv, cc, ff, ss);
                     c += vg[v] * cc; fl += vg[v] * ff; sh += vg[v] * ss;
@@ -733,14 +947,44 @@ public:
                 synR = norm * comp * (c * (1.0f - 0.5f * mm) + sh * 0.5f * mm) * amp * synOn * engXf;
             }
 
+            // attaque instantanee : pendant les quelques ms ou la note est identifiee (depuis le silence), le synthe laisse
+            // passer l'attaque du mediator de la guitare, puis se fond dans la note du synthe (aucun trou au debut de la note)
+            {
+                const float fillT = ((waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;
+                fillAmt += (fillT > fillAmt ? fillUpC : fillDnC) * (fillT - fillAmt);
+                if (fillAmt > 1.0e-4f) { synL += 0.85f * fillAmt * xl * synOn; synR += 0.85f * fillAmt * xr * synOn; }
+            }
             synL = synDc[0].run (synL); synR = synDc[1].run (synR);
+            // STRINGS : ensemble stereo integre, comme les string machines (Solina, ARP) : nappe large et mouvante
+            {
+                float el, er;
+                ensemble.run (synL, synR, 0.65f, 0.9f, el, er);
+                const float ew = curEng == 3 ? 0.75f * engXf : 0.0f;
+                if (ew > 0.0f) { synL = synL * (1.0f - 0.35f * ew) + 0.8f * ew * el; synR = synR * (1.0f - 0.35f * ew) + 0.8f * ew * er; }
+            }
+            // MODULATION : vrai chorus stereo facon BBD sur le synthe (profondeur = DEPTH, quantite = MIX)
+            {
+                float wl, wr;
+                chorus.run (synL, synR, depth, 0.45f + 0.75f * depth, wl, wr);
+                if (mmRaw > 1.0e-4f) { synL = synL * (1.0f - 0.30f * mmRaw) + 0.85f * mmRaw * wl; synR = synR * (1.0f - 0.30f * mmRaw) + 0.85f * mmRaw * wr; }
+            }
             const float sm = sSynMix.next() * synOn;
             float l = xl * (1.0f - sm) + synL * sm;
             float r = xr * (1.0f - sm) + synR * sm;
+            // octaver : ajoute aux deux canaux, avant les effets (distorsion, ring, bitcrush, reverb)
+            {
+                const float og = octG.next(), o2 = sOct2.next() * og, o1 = sOct1.next() * og, ou = sOctU.next() * og;
+                // nouvelle attaque pendant qu'une note sonne : les octaves se taisent le temps d'identifier la note (jamais l'octave
+                // d'une autre corde) ; depuis le silence, les passages par zero suffisent pour demarrer
+                const bool busy = tracker.busy();
+                const float o = octaver.run (x, haveNote && ! busy ? std::exp2 (logFTarget) : 0.0f, o2, o1, ou, busy && haveNote);
+                l += o; r += o;
+            }
 
             const float dg = sDist.next();
             const float dOn = onG[0].next();
             const float driveDb = 36.0f * dg, dGain = dbToGain (driveDb), dComp = 1.0f / (1.0f + 0.055f * driveDb);
+            if (dOnSeen != (dOn > 0.0f) || (i & 31) == 0) { setDistTone (p.distMode, dg); dOnSeen = dOn > 0.0f; }
             if (dOn > 0.0f && p.distPre) { const float yl = shape (l, dGain, dComp, p.distMode, 0), yr = shape (r, dGain, dComp, p.distMode, 1); l += (yl - l) * dOn; r += (yr - r) * dOn; }
 
             const float crHz = sCrHz.next(), bits = sBits.next(), rHz = sRingHz.next(), rM = sRingM.next(), vMs = sVerbMs.next(), vM = sVerbM.next();
@@ -779,11 +1023,11 @@ private:
     static const EngineSpec& spec (int e)
     {
         static const EngineSpec s[5] = {
-            { 0.012f, 0.040f, 0.090f },   // DEEP : franc, basse qui claque (attaque plus courte qu'en 1.0 : moins de bavure)
-            { 0.006f, 0.060f, 0.220f },   // VINTAGE : filtre qui se referme sur chaque note (« wow » analogique)
+            { 0.005f, 0.040f, 0.090f },   // DEEP : franc, basse qui claque (attaque plus courte qu'en 1.0 : moins de bavure)
+            { 0.004f, 0.060f, 0.220f },   // VINTAGE : filtre qui se referme sur chaque note (« wow » analogique)
             { 0.003f, 0.050f, 0.140f },   // SOLO : lead immediat
             { 0.160f, 0.300f, 0.600f },   // STRINGS : nappe lente
-            { 0.008f, 0.050f, 0.150f },   // HARMONY
+            { 0.004f, 0.050f, 0.150f },   // HARMONY
         };
         return s[std::clamp (e, 0, 4)];
     }
@@ -793,11 +1037,22 @@ private:
     {
         std::array<Osc, 15> osc;          // 5 oscillateurs x (centre, bas, haut)
         Svf lp[3], hp[3]; Ladder lad[3];
-        float lfo1 = 0, lfo2 = 0; unsigned tick[3] {}; bool copiesLive = false;
+        float lfo1 = 0, lfo2 = 0; unsigned tick[3] {}; bool copiesLive = false; float satX1[3] {};
+        std::uint32_t rng = 1u; float driftV = 0, drift = 0, driftC = 0.00004f;
+        // tanh anti-repliement (ADAA du 1er ordre : moyenne exacte de tanh entre deux echantillons, via log cosh)
+        static float logCosh (float x) { const float a = std::abs (x); return a + std::log1p (std::exp (-2.0f * a)) - 0.69314718f; }
+        static float adaaTanh (float x, float& x1)
+        {
+            const float d = x - x1; float y;
+            if (std::abs (d) < 1.0e-4f) y = std::tanh (0.5f * (x + x1));
+            else y = (logCosh (x) - logCosh (x1)) / d;
+            x1 = x; return y;
+        }
         void clearFilters() { for (int c = 0; c < 3; ++c) { lp[c].reset(); hp[c].reset(); lad[c].reset(); tick[c] = 0; } }
         void reset (float r)
         {
             for (size_t k = 0; k < osc.size(); ++k) osc[k].ph = std::fmod (r * (float) (k + 1) * 0.618f, 1.0f);
+            rng = 1u + (std::uint32_t) (r * 4.0e9f); driftV = drift = 0;
             for (int c = 0; c < 3; ++c) { lp[c].reset(); hp[c].reset(); lad[c].reset(); }
         }
         void render (int eng, float f, float det, bool copies, float sr, float env, float fEnv, float& c, float& lo, float& hi)
@@ -812,6 +1067,12 @@ private:
                 lp[1] = lp[2] = lp[0]; hp[1] = hp[2] = hp[0]; lad[1] = lad[2] = lad[0];
                 copiesLive = true;
             }
+            // derive analogique : chaque voix bouge de +/-2 cents tres lentement (bruit filtre ~0,3 Hz) ; jamais deux
+            // notes rigoureusement identiques, comme un VCO chauffe
+            rng = rng * 1664525u + 1013904223u;
+            const float nz = ((float) (rng >> 8) / 8388608.0f - 1.0f) * 120.0f;
+            driftV += driftC * (nz - driftV); drift += driftC * (driftV * 3.0f - drift);
+            f *= 1.0f + 0.0023f * drift;                                    // ecart-type ~2 cents
             c = one (eng, 0, f, sr, env, fEnv);
             if (copies) { lo = one (eng, 1, f / det, sr, env, fEnv); hi = one (eng, 2, f * det, sr, env, fEnv); }
             else lo = hi = c;
@@ -830,7 +1091,7 @@ private:
                 {
                     osc[(size_t) b].tick (dt, 0.48f, s0, q0);
                     const float sine = std::sin (osc[(size_t) b].ph * kTwoPi);
-                    if (upd) lp[copy].set (std::min (3600.0f, f * 26.0f * (1.0f + 0.9f * fEnv)), 0.62f, sr);
+                    if (upd) lp[copy].set (std::min (4200.0f, f * 26.0f * (1.0f + 0.9f * fEnv) * (0.75f + 0.35f * bright)), 0.62f, sr);
                     return lp[copy].lp (0.80f * q0 + 0.36f * sine) * 0.45f;
                 }
                 case 1:   // VINTAGE : deux scies (+/-6 cents) + sous-octave carree, passe-bas 4 poles qui se referme sur chaque note
@@ -840,7 +1101,7 @@ private:
                     osc[(size_t) b + 2].tick (dt * 0.5f, 0.5f, s2, q2);
                     const float cut = f * (1.4f + 16.0f * fEnv + 5.0f * bright);
                     if (upd) lad[copy].set (std::min (cut, 12000.0f), 0.40f, sr);
-                    return lad[copy].run (0.55f * s0 + 0.38f * s1 + 0.30f * q2) * 1.8f;
+                    return lad[copy].run ((0.55f * s0 + 0.38f * s1 + 0.30f * q2) * 0.55f) * 1.8f / 0.62f;   // entree moins poussee : chaleur sans repliement
                 }
                 case 2:   // SOLO : impulsion a largeur modulee + scie, passe-bas resonant et saturation : lead qui tranche
                 {
@@ -848,7 +1109,7 @@ private:
                     osc[(size_t) b].tick (dt, pw, s0, q0);
                     osc[(size_t) b + 1].tick (dt * 1.0029f, 0.5f, s1, q1);
                     if (upd) lp[copy].set (std::clamp (f * 11.0f * (1.0f + 0.9f * fEnv) * (0.7f + 0.6f * bright), 500.0f, 9500.0f), 2.2f, sr);
-                    return std::tanh (2.2f * lp[copy].lp (0.55f * q0 + 0.45f * s1)) * 0.52f;
+                    return adaaTanh (2.2f * lp[copy].lp (0.55f * q0 + 0.45f * s1), satX1[copy]) * 0.52f;
                 }
                 case 3:   // STRINGS : ensemble de trois scies a desaccord anime + octave, aere (passe-haut) et doux
                 {
@@ -863,7 +1124,7 @@ private:
                 case 4:   // HARMONY : scie + carre, passe-bas moyen (chaque intervalle est une voix de ce type)
                 {
                     osc[(size_t) b].tick (dt, 0.5f, s0, q0);
-                    if (upd) lp[copy].set (std::min (6000.0f, f * 13.0f * (1.0f + 0.5f * fEnv)), 0.75f, sr);
+                    if (upd) lp[copy].set (std::min (6500.0f, f * 13.0f * (1.0f + 0.5f * fEnv) * (0.8f + 0.3f * bright)), 0.75f, sr);
                     return lp[copy].lp (0.5f * q0 + 0.5f * s0) * 1.2f;
                 }
             }
@@ -877,48 +1138,93 @@ private:
         switch (mode)
         {
             default:
-            case 0: return std::tanh (d * x * 1.2f);                                                         // SOFT : arrondi, facon lampe
-            case 1: { const float v = d * x * 2.0f + 0.08f, a = v * v; return v / std::sqrt (std::cbrt (1.0f + a * a * a)) - 0.08f; } // HARD : ecretage franc
+            case 0: { const float v = d * x * 1.2f; return std::tanh (v + 0.18f) - 0.17808f; }                // SOFT : arrondi, legerement asymetrique (lampe)
+            case 1: { const float v = d * x * 2.0f; const float k = v > 0.0f ? 1.0f : 0.82f; const float u = v / k, a = u * u;   // HARD : diodes franches, seuils
+                      return k * u / std::sqrt (std::cbrt (1.0f + a * a * a)); }                                                // un peu differents (+/-)
             case 2: { const float v = d * x * 1.3f; return std::tanh (v + 0.32f * v * v); }                  // RICH : harmoniques paires
             case 3: { const float v = d * x * 1.6f; return std::sin (v * 1.5708f); }                          // WAVEFOLD : repli sur soi
+        }
+    }
+    // reglage des filtres d'avant et d'apres saturation (une fois par bloc) : comme dans les bonnes pedales, on
+    // resserre le grave et on pousse les mediums AVANT d'ecreter (pas de bouillie, attaque nette), puis on arrondit
+    // l'aigu APRES (plus de grésillement), d'autant plus que le gain monte
+    void setDistTone (int mode, float g)
+    {
+        if (mode == distToneMode && std::abs (g - distToneG) < 0.002f) return;
+        distToneMode = mode; distToneG = g;
+        struct T { float hp, midHz, midQ, midDb, lp0, lp1, lpQ; };
+        static const T t[4] = {
+            { 110.0f, 720.0f, 0.8f, 5.0f, 7200.0f, 4800.0f, 0.65f },   // SOFT  : facon Tube Screamer / lampe (bosse a 720 Hz)
+            {  70.0f, 1000.0f, 0.7f, 3.0f, 6500.0f, 3800.0f, 0.70f },  // HARD  : facon RAT (diodes franches, filtre de tonalite)
+            {  45.0f, 450.0f, 0.6f, 2.0f, 8000.0f, 5200.0f, 0.60f },   // RICH  : facon fuzz / ampli pousse (graves pleins)
+            {  60.0f, 900.0f, 0.7f, 0.0f, 9000.0f, 7000.0f, 0.55f },   // FOLD  : repli : on garde l'aigu
+        };
+        const T& a = t[std::clamp (mode, 0, 3)];
+        for (int st = 0; st < 4; ++st)
+        {
+            dPreHp[st].hp (a.hp, 0.6f, sr); dPreMid[st].peak (a.midHz, a.midQ, a.midDb, sr);
+            const float lpHz = a.lp0 + (a.lp1 - a.lp0) * g;
+            dPostLp[st].lp (lpHz, a.lpQ, sr); dPostLp2[st].lp (lpHz * 1.35f, 0.5f, sr);
         }
     }
     float shape (float x, float d, float comp, int mode, int st)
     {
         auto& up = osUp[st]; auto& dn = osDn[st];
+        x = dPreMid[st].run (dPreHp[st].run (x));
         float y = 0.0f;
         for (int k = 0; k < kOs; ++k)
         {
             float u = (k == 0 ? x * (float) kOs : 0.0f);
             for (auto& f : up) u = f.lp (u);
-            float v = curve (u, d, mode);
+            float v;
+            if (mode == 3)
+            {
+                // WAVEFOLD : repli anti-repliement (ADAA : moyenne exacte de sin entre deux echantillons, primitive -cos/k)
+                const float kk = std::pow (d, 0.55f) * 1.6f * 1.5708f, du = u - foldX1[st];   // gain du repli plafonne (~20 dB) : au-dela, ce n est plus que du bruit
+                v = std::abs (du) * kk < 1.0e-3f ? std::sin (kk * 0.5f * (u + foldX1[st]))
+                                                 : (std::cos (kk * foldX1[st]) - std::cos (kk * u)) / (kk * du);
+                foldX1[st] = u;
+                v *= 1.4f;                                                      // meme niveau percu que les autres modes
+            }
+            else v = curve (u, d, mode);
             for (auto& f : dn) v = f.lp (v);
             if (k == 0) y = v;                                                  // on garde un echantillon sur 4
         }
         y = dcPre[st].run (y);
-        return lpPre[st].lp (y) * comp;
+        return dPostLp2[st].run (dPostLp[st].run (y)) * comp;
     }
     static constexpr int kOs = 4;
     void prepareOversampling()
     {
         static const float q[4] = { 0.5098f, 0.6013f, 0.9000f, 2.5629f };   // Butterworth ordre 8
-        const float fc = std::min (19000.0f, 0.40f * sr);
+        // filtre de decimation sous 16 kHz : les harmoniques entre 20 et 28 kHz (Rich, Wavefold) ne se replient plus dans l'aigu
+        const float fcUp = std::min (19000.0f, 0.40f * sr), fcDn = std::min (15500.0f, 0.33f * sr);
         for (int st = 0; st < 4; ++st)
             for (int i = 0; i < 4; ++i)
             {
-                osUp[st][i].set (fc, q[i], sr * kOs); osUp[st][i].reset();
-                osDn[st][i].set (fc, q[i], sr * kOs); osDn[st][i].reset();
+                osUp[st][i].set (fcUp, q[i], sr * kOs); osUp[st][i].reset();
+                osDn[st][i].set (fcDn, q[i], sr * kOs); osDn[st][i].reset();
             }
         for (auto& l : lpPre) l.setHz (11000.0f, sr);
+        for (int st = 0; st < 4; ++st) { dPreHp[st].reset(); dPreMid[st].reset(); dPostLp[st].reset(); dPostLp2[st].reset(); }
+        distToneMode = -1;
+        chorus.prepare (sr); ensemble.prepare (sr);
     }
-    Svf osUp[4][4], osDn[4][4];
+    Svf osUp[4][4], osDn[4][4]; float foldX1[4] {};
+    Biquad dPreHp[4], dPreMid[4], dPostLp[4], dPostLp2[4]; int distToneMode = -1; float distToneG = -1.0f;
 
     // ------------------------------------------------------------------ bitcrush : frequence plafonnee a 44,1 kHz, resolution 1-24 bits
     void crush (float& l, float& r, float hz, float bits)
     {
-        crushPh += std::min (1.0f, hz / sr);
-        if (crushPh >= 1.0f) { crushPh -= 1.0f; crushHold[0] = l; crushHold[1] = r; }
-        l = crushHold[0]; r = crushHold[1];
+        // CRUSH a 0 % (44,1 kHz) : aucun echantillonnage-blocage, le son passe intact (avant : blocage a 44,1 kHz dans un
+        // projet a 48 kHz = bruit de repliement a -28 dB meme reglage a zero)
+        if (hz < 43000.0f)
+        {
+            crushPh += std::min (1.0f, hz / sr);
+            if (crushPh >= 1.0f) { crushPh -= 1.0f; crushHold[0] = l; crushHold[1] = r; }
+            l = crushHold[0]; r = crushHold[1];
+        }
+        else { crushHold[0] = l; crushHold[1] = r; crushPh = 0.0f; }
         if (bits < 23.9f)
         {
             const float q = std::exp2 (bits - 1.0f);
@@ -1005,10 +1311,13 @@ private:
     float lvlPeak = 0.0f, lvl = 0.0f;
     DcBlock synDc[2];
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
+    bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
+    float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
 
     Smooth sMix, sSynMix, sIn, sOut, sDist, sModD, sModM, sRingHz, sRingM, sCrHz, sBits, sVerbMs, sVerbM, sActive;
     std::array<Smooth, 2> modOnG;
     std::array<Smooth, 3> voiceGain;
+public: Octaver octaver; private: Smooth octG, sOct2, sOct1, sOctU;
     OnFade onG[4];
     DcBlock dcPre[4]; OnePole lpPre[4];
     float crushPh = 0, crushHold[2] {}, ringPh = 0;

@@ -1,5 +1,25 @@
 # Synthetika - historique des modifications
 
+## 1.5.0 (19 déc. 2026)
+- Nouvel OCTAVER (façon OC-2 / POG), indépendant du mode Harmony : octave -2, octave -1 et octave +1, chacune avec son niveau, plus un interrupteur ON, dans le bandeau du bas (titre OCTAVER aligné sur BYPASS). Il part directement du son de la guitare (passages par zéro), reste accroché à la corde cycle par cycle (slides, bends, vibrato) et prend le volume de la note jouée. Dès que la note est identifiée, il prend sa hauteur exacte ; quand une nouvelle note est attaquée pendant qu'une autre sonne, il se tait le temps de l'identifier (jamais l'octave d'une autre corde). Aucun clic aux recalages de phase. Les quatre réglages sont automatisables et assignables en MIDI Learn.
+- Nouveaux presets : Sub Octaver, Octave Fuzz, Deep + Sub.
+- Notes très graves : détection jusqu'à ~20 Hz (Fa0) au lieu de 28 Hz ; slides tenus sans erreur jusqu'au Si0 (guitares 7 et 8 cordes accordées très bas).
+- Délai réduit : attaque du synthé plus rapide (Deep 5 ms, Vintage et Harmony 4 ms) : le son du synthé arrive 5 à 15 ms plus tôt sur les notes graves.
+- Attaque instantanée : pendant les quelques millisecondes où la note est identifiée, le synthé laisse passer l'attaque du médiator de la guitare puis se fond dans la note du synthé : plus de trou au début des notes (sauf moteur Strings, qui garde sa montée lente).
+- Arpèges : à chaque nouvelle attaque, l'ancienne note du synthé se tait en ~2,5 ms au lieu de continuer jusqu'à l'identification de la nouvelle : le son du synthé joué à une fausse hauteur passe de 8 à 0,6 % (arpège laissé sonner), de 25 à 6 % (arpège 7 cordes) et de 41 à 23 % (arpège rapide très grave).
+- Détection des attaques plus sensible quand d'autres cordes sonnent (note à l'octave d'une corde qui sonne) ; une seule attaque de plus sur une minute de jeu réel.
+- Slides et bends : le synthé anticipe le retard d'analyse (~7 ms) quand la hauteur file régulièrement : sur un slide rapide Mi2 → La2, contrôles faux (> 30 cents) de 56 à 12 ; vibrato suivi en phase.
+- Justesse : grain d'analyse lissé en fin de note (quand le niveau tombe 20 dB sous la crête), plus de frémissement de hauteur sur les notes aiguës qui s'éteignent.
+- SOLO : saturation anti-repliement (ADAA) ; VINTAGE : filtre 4 pôles attaqué moins fort (chaleur conservée, repliement -7 dB).
+- DISTORTION : filtre de décimation du suréchantillonnage abaissé à 15,5 kHz (RICH : repliement de -45 à -58 dB) ; WAVEFOLD anti-repliement (ADAA) et repli plafonné à ~20 dB : repliement de -35 à -84 dB, plus de souffle granuleux au gain maximum, niveau égalisé avec les autres modes.
+- MODULATION : vrai chorus stéréo façon BBD (Juno / CE-2) sur le synthé : deux lignes de retard modulées en opposition gauche / droite, grave gardé au centre, couleur analogique (passe-bas 8 kHz, légère saturation) ; DEPTH règle la profondeur et la vitesse, MIX la quantité. Les copies désaccordées restent, plus discrètes (14 cents max, animées par un LFO lent).
+- DISTORTION : refaite comme une vraie pédale : grave resserré et médiums poussés avant l'écrêtage (attaque nette, pas de bouillie), aigu arrondi après (deux filtres, d'autant plus bas que le gain monte) : 5 à 8 dB de grésillement en moins au-dessus de 6 kHz. SOFT façon Tube Screamer / lampe (bosse à 720 Hz, légère asymétrie), HARD façon RAT (diodes franches aux seuils un peu différents en + et en -), RICH façon fuzz / ampli poussé (graves pleins), WAVEFOLD garde l'aigu.
+- SYNTH ENGINE : dérive analogique lente de chaque voix (±2 cents, comme un VCO chauffé) ; filtres DEEP et HARMONY qui s'ouvrent avec la force du jeu ; STRINGS avec ensemble stéréo intégré façon string machine (nappe large et mouvante).
+- BITCRUSH : CRUSH à 0 % parfaitement transparent (avant : échantillonnage-blocage à 44,1 kHz dans un projet à 48 kHz, bruit à -28 dB même au réglage zéro).
+- OCTAVER : cadre aligné sur les colonnes BITCRUSH à GATED REVERB.
+- Identification en deux temps : une fenêtre courte (4 ms) rend tout de suite une note sans ambiguïté jouée depuis le silence, sinon fenêtre normale (8 ms).
+- Moins de fausses notes : creux du suivi de hauteur évalués à leur minimum interpolé (une période qui tombe entre deux échantillons ne donne plus l'octave du dessous, ex. Ré3) ; une note rejouée alors qu'une corde à l'octave du dessous sonne encore est reconnue (arpèges laissés sonner) ; la période commune de cordes qui sonnent ensemble n'est plus prise pour une nouvelle note sans attaque.
+
 ## 1.4.1 (18 déc. 2026)
 - Repris du NAS : à chaque ouverture d'un projet, d'une chaîne ou d'un preset, la fenêtre s'ouvre à la taille par défaut choisie ; une taille choisie pour une seule fenêtre reste valable jusqu'à la fermeture de REAPER.
 - Repris du NAS : images (verres, repères, interrupteurs) toujours dessinées à 100 % d'opacité (elles ne prennent plus l'opacité d'un texte en fondu).

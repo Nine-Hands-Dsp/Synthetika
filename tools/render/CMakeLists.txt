@@ -7,7 +7,7 @@ set(W ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 file(GLOB SYNTH_ASSETS ${W}/assets/*.png)
 juce_add_binary_data(SynthetikaAssets SOURCES ${SYNTH_ASSETS} ${W}/assets/NineHandsLogoWhite.svg ${W}/assets/Poppins-Bold.ttf ${W}/assets/Poppins-Medium.ttf)
 juce_add_console_app(SynthetikaRender PRODUCT_NAME "SynthetikaRender")
-target_sources(SynthetikaRender PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp)
+target_sources(SynthetikaRender PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp ${W}/WindowMinSize.cpp)
 target_include_directories(SynthetikaRender PRIVATE ${W})
 target_compile_options(SynthetikaRender PRIVATE -O2)
 target_compile_definitions(SynthetikaRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0

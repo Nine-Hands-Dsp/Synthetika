@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(Synthetika VERSION 1.4.1)
+project(Synthetika VERSION 1.5.0)
 
 if(DEFINED JUCE_DIR)
   add_subdirectory(${JUCE_DIR} juce)
@@ -23,6 +23,7 @@ juce_add_binary_data(SynthetikaAssets SOURCES
   assets/NineHandsLogoWhite.svg assets/Poppins-Bold.ttf assets/Poppins-Medium.ttf)
 
 juce_add_plugin(Synthetika
+  VERSION ${PROJECT_VERSION}
   COMPANY_NAME "NINE HANDS | DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgSk

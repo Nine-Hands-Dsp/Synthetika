@@ -766,6 +766,12 @@ public:
         for (auto& v : voices) v.reset ((float) rand01());
         envFast = envSlow = 0; amp = 0; lvlPeak = lvl = 0; gateOn = false; synDc[0].reset(); synDc[1].reset(); fEnv = 0; logF = std::log2 (110.0f); logFTarget = logF; haveNote = false;
         holdN = 0; waitN = 0; onsetN = 0; candVotes = 0; candLog = 0;
+        armN = (int) (0.2f * (float) sampleRate); pickWarm = (int) (0.03f * (float) sampleRate);
+        nfQuiet = false; nfStableN = (int) (0.5f * (float) sampleRate);
+        sinceGood = 0; lostN = (int) (0.060f * (float) sampleRate);
+        nfRing.fill (1.0f); nfHist.fill (0.0f); nfHPos = 0; nfWarm = (int) (0.25f * (float) sampleRate); nfPos = nfCount = 0; nfBlockMin = 1.0f; nfBlockLen = (int) (0.05f * (float) sampleRate);
+        noiseFloor = 1.0e-4f; nfDnC = 1.0f - std::exp (-1.0f / (0.2f * (float) sampleRate)); nfUpK = std::exp (std::log (1.4125f) / (float) sampleRate);
+        noteLvl = 0.0f; noteLvlK = std::exp (std::log (0.5f) / (3.0f * (float) sampleRate)); gateOff = 0.001f;
         strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.030f * sr);
         slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
         fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
@@ -815,6 +821,7 @@ public:
     float trackedHz() const { return haveNote ? std::exp2 (logF + lead) : 0.0f; }
     float synthLevel() const { return amp; }
     bool trackerBusy() const { return tracker.busy(); }
+    float dbgLvl() const { return lvl; } float dbgFloor() const { return noiseFloor; } float dbgGate() const { return gateOff; }
 
     void process (float* const* io, int numCh, int n, const Params& p)
     {
@@ -880,7 +887,8 @@ public:
             const bool pick = (envFast > 0.003f && envFast > 1.9f * envSlow + 0.0015f)
                            || (hfFast > 2.0e-6f && hfFast > 2.0f * hfSlow + 1.0e-6f)
                            || (lfFast > 1.0e-5f && lfFast > 1.8f * lfSlow + 2.0e-6f);
-            if (pick && onsetN == 0)
+            if (pickWarm > 0) --pickWarm;
+            if (pick && onsetN == 0 && pickWarm == 0)                             // pas d'attaque sur l'arrivee du signal au chargement
             {
                 // nouvelle attaque : la note en cours continue (legato) jusqu'a l'identification de la nouvelle note ;
                 // si rien ne sonnait, le synthe attend la hauteur en silence (aucune note fausse au demarrage)
@@ -908,6 +916,8 @@ public:
             {
                 const float f = tracker.frequency(), c = tracker.confidence();
                 const bool ident = tracker.takeIdentified();                    // la note qui vient d'etre jouee, identifiee
+                // la note suivie est-elle encore lue nettement ? (sinon, en fin de note, on la laisse s'eteindre)
+                if (c > 0.6f && f > 19.0f && std::abs (std::log2 (f) - logFTarget) < 0.05f) sinceGood = 0;
                 const float lf = f > 1.0f ? std::log2 (f) : 0.0f;
                 const float jump = std::abs (lf - logFTarget);
                 if (f > 19.0f && f < 1650.0f && c > 0.44f && envFast > 0.0008f)
@@ -928,7 +938,7 @@ public:
                     if (candVotes >= need)
                     {
                         if (newNote || waitN > 0 || jump > 0.06f) { logF = lf; slope = lead = 0.0f; }   // la note change d un coup, sans glissement
-                        if (ident) { fEnv = 1.0f; noteMax = envFast; }                   // claquement de filtre sur la note jouee
+                        if (ident) { fEnv = 1.0f; noteMax = envFast; noteLvl = lvl; }                   // claquement de filtre sur la note jouee
 #ifdef SYN_DEBUG
                         if (std::abs (lf - logFTarget) > 0.5f) std::printf ("  SAUT %.1f -> %.1f Hz ident %d newNote %d waitN %d votes %d need %d busy %d\n", std::exp2 (logFTarget), f, (int) ident, (int) newNote, waitN, candVotes, need, (int) tracker.busy());
 #endif
@@ -963,14 +973,46 @@ public:
             lvl += lvlSmC * (lvlPeak - lvl);
             const float lvlC = 0.75f * (1.0f - std::exp (-3.5f * lvl));          // ~2,6 x le niveau aux faibles niveaux, plafonne a 0,75
             // porte avec hysteresis : la fin de note s'eteint proprement au lieu de crachoter autour du seuil
-            if (! haveNote) gateOn = false;
-            else if (holdN > 0 || lvl > 0.0030f) gateOn = true;
-            else if (lvl < 0.0014f) gateOn = false;
+            // bruit de fond (souffle, ronflette) mesure en continu : niveau plancher qui descend vite et ne remonte
+            // doucement (+3 dB/s) que lorsque le signal reste pres du plancher (jamais pendant une note tenue)
+            // plancher = plus bas niveau des 6 dernieres secondes (minimum par tranches de 50 ms)
+            nfBlockMin = std::min (nfBlockMin, lvl);
+            if (nfWarm > 0) { --nfWarm; nfBlockMin = 1.0f; }                   // demarrage : le lissage du niveau part de zero
+            if (++nfCount >= nfBlockLen)
+            {
+                nfCount = 0;
+                // seules les tranches stables (moins de 2 dB d'ecart sur 0,5 s) comptent : le bruit de fond est stable,
+                // une corde qui s'eteint perd au moins 7 dB en 0,5 s et ne doit pas etre prise pour du bruit
+                nfHist[(size_t) nfHPos] = nfBlockMin; nfHPos = (nfHPos + 1) % 10;
+                float hMin = 1.0f, hMax = 0.0f; for (float v : nfHist) { hMin = std::min (hMin, v); hMax = std::max (hMax, v); }
+                if (pickAge > nfStableN) nfQuiet = true;
+                // ... et seulement sans note lue nettement (une note tenue est stable elle aussi, mais elle a une hauteur)
+                if (hMin > 0.0f && hMax < 1.6f * hMin && nfQuiet && pickAge > nfStableN && (! gateOn || (sinceGood > nfStableN / 2 && hMax < 0.06f * noteLvl)))
+                { nfRing[(size_t) nfPos] = nfBlockMin; nfPos = (nfPos + 1) % kNfRing; }
+                nfBlockMin = 1.0f;
+                float mn = 1.0f; for (float v : nfRing) mn = std::min (mn, v);
+                noiseFloor = mn >= 1.0f ? 1.0e-4f : std::clamp (mn, 1.0e-6f, 0.05f);
+            }
+            noteLvl = std::max (noteLvl * noteLvlK, lvl);
+            // seuils relatifs au bruit de fond et a la force de la note : la fin de note s'arrete avant de se noyer dans le
+            // bruit (plus de synthe qui suit le souffle ou la ronflette), quel que soit le niveau d'entree
+            noiseGate = std::max (0.0010f, 2.5f * std::min (noiseFloor, 0.1f * noteLvl));
+            gateOff = std::max (noiseGate, 0.02f * noteLvl);
+            const float gateOnThr = std::max ({ 0.0030f, 1.6f * gateOff });
+            if (sinceGood < (1 << 24)) ++sinceGood;
+            // fin de note : la corde n'est plus lue nettement depuis 60 ms et le niveau est deja tombe de 14 dB
+            const bool lost = sinceGood > lostN && lvl < 0.2f * noteLvl && ! tracker.busy();
+            if (! haveNote || lost) gateOn = false;
+            // le synthe ne demarre (ou ne repart) que sur une attaque : un ronflement ou un souffle stable ne joue jamais
+            else if (! gateOn && pickAge < armN && lvl > gateOnThr && (holdN > 0 || lvl > 1.6f * gateOff)) gateOn = true;
+            else if (lvl < gateOff) gateOn = false;
+            // les 10 derniers dB avant le seuil : fondu progressif (fin de note naturelle, pas de coupure seche)
+            const float tailG = std::min (1.0f, std::max (0.0f, (lvl - gateOff) / (2.2f * gateOff)));
             // nouvelle attaque pendant qu'une note sonne : l'ancienne note se tait en ~5 ms (jamais sa hauteur sur la
             // nouvelle attaque), l'attaque de la guitare comble le temps d'identification, puis la nouvelle note part
             const bool swapping = strongPick && haveNote && curEng != 3 && tracker.busy();
             if (pickAge < 1 << 20) ++pickAge;
-            const float target = (gateOn && waitN == 0) ? lvlC * (swapping ? kDuck : 1.0f) : 0.0f;
+            const float target = (gateOn && waitN == 0) ? lvlC * (swapping ? kDuck : 1.0f) * std::sqrt (tailG) : 0.0f;
             amp = target > amp ? target + (amp - target) * atkC : target + (amp - target) * ((waitN > 0 || swapping) ? cutC : relC);
             fEnv *= fEnvC;
 
@@ -1038,7 +1080,7 @@ public:
                 // nouvelle attaque pendant qu'une note sonne : les octaves se taisent le temps d'identifier la note (jamais l'octave
                 // d'une autre corde) ; depuis le silence, les passages par zero suffisent pour demarrer
                 const bool busy = tracker.busy();
-                const float o = octaver.run (x, haveNote && ! busy ? std::exp2 (logFTarget) : 0.0f, o2, o1, ou, busy && haveNote);
+                const float o = octaver.run (x, haveNote && ! busy ? std::exp2 (logFTarget) : 0.0f, o2, o1, ou, (busy && haveNote) || (haveNote && ! gateOn) || lvl < gateOff);
                 l += o; r += o;
             }
 
@@ -1373,8 +1415,10 @@ private:
     DcBlock synDc[2];
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
     bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
+    static constexpr int kNfRing = 120; std::array<float, kNfRing> nfRing {}; bool nfQuiet = false; int nfStableN = 24000;
+    int armN = 9600, pickWarm = 0; int nfPos = 0, nfCount = 0, nfBlockLen = 2400, nfWarm = 0, nfHPos = 0, sinceGood = 0, lostN = 2880; std::array<float, 10> nfHist {};
     bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440;
-    float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
+    float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, nfBlockMin = 1.0f, noiseFloor = 1.0e-4f, nfDnC = 0.0001f, nfUpK = 1.0f, noteLvl = 0.0f, noteLvlK = 0.9999f, gateOff = 0.001f, noiseGate = 0.001f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
 
     Smooth sMix, sSynMix, sIn, sOut, sDist, sModD, sModM, sRingHz, sRingM, sCrHz, sBits, sVerbMs, sVerbM, sActive;
     std::array<Smooth, 2> modOnG;

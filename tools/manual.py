@@ -15,7 +15,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = sys.argv[1]
 OUT = sys.argv[2]
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 TMP = os.path.join(os.path.dirname(os.path.abspath(OUT)), "_notice_tmp"); os.makedirs(TMP, exist_ok=True)
 ASSETS = os.path.join(ROOT, "tools", "manual_assets")
 FONTS = os.path.join(ASSETS, "fonts")
@@ -175,7 +175,7 @@ def story():
                   "Bends, vibratos, slides et legato (hammer-on, pull-off) sont suivis en continu, analyse toutes les 1,5 ms ; quand la hauteur file régulièrement (slide, vibrato), le synthé anticipe le retard d'analyse et suit le doigt ; un saut d'octave parasite est filtré.",
                   "Signal trop faible : montez INPUT.",
                   "Arpèges laissés sonner : à chaque attaque, la note jouée est identifiée en comparant le son juste après et juste avant ; les cordes qui sonnent encore ne la troublent pas. Sur un accord plaqué, le synthé ne suit qu'une note.",
-                  "Le volume suit votre jeu avec une compression douce, la fin de note s'éteint proprement et un limiteur doux garde la sortie sous 0 dBFS."], "tip")
+                  "Le volume suit votre jeu avec une compression douce et un limiteur doux garde la sortie sous 0 dBFS. Fins de note : le plugin mesure en continu le bruit de fond de la guitare (souffle, ronflette) et la force de chaque note ; la note s'éteint en fondu avant de se noyer dans le bruit, et le synthé ne démarre que sur une attaque : inutile de mettre un noise gate après Synthetika."], "tip")
     f.append(P("6. Les effets", "h1"))
     f.append(Table([[[P("Distortion", "h2"),
                        P("<b>GAIN</b> règle la saturation, <b>MODE</b> son caractère :")] + bullets([

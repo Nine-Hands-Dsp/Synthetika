@@ -1,5 +1,11 @@
 # Synthetika - historique des modifications
 
+## 1.5.2 (20 déc. 2026)
+- Fins de note propres, sans noise gate après le plugin : le synthé mesure en continu le bruit de fond de la guitare (souffle, ronflette) et la force de chaque note ; la note s'éteint en fondu avant de se noyer dans le bruit (au plus tard 34 dB sous sa crête). Avant, le synthé continuait plusieurs secondes sur le bruit, en suivant la ronflette (hauteur qui dérive de plusieurs octaves).
+- Le synthé ne démarre (ou ne repart) que sur une attaque : un souffle ou un ronflement stable ne fait jamais jouer de note. Pas d'attaque fantôme au chargement du plugin.
+- L'octaver se tait aussi en fin de note et dans le bruit de fond.
+- Mesuré : plus aucun son de synthé une fois la corde passée sous le bruit (avant : 3 à 4,6 s de queue à -36 / -57 dB) ; effleurements, justesse sur la prise DI (4,4 %) et creux de son (41 par minute) inchangés.
+
 ## 1.5.1 (20 déc. 2026)
 - Décrochages corrigés : une nouvelle attaque ne coupe plus la note du synthé. Seul un vrai coup de médiator (forte montée du signal) la baisse légèrement (3 dB) le temps d'identifier la nouvelle note ; un effleurement, un frottement ou une main posée sur les cordes ne fait plus aucun trou. L'attaque de la guitare n'est transmise que sur un vrai coup de médiator, 30 ms au plus.
 - Détection d'attaque revenue à la sensibilité de la 1.4.1 (moins de fausses attaques en jouant ou en touchant les cordes).

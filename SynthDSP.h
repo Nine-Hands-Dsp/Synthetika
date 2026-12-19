@@ -16,6 +16,7 @@
 
 namespace synthetika
 {
+constexpr float kDuck = 0.7f;   // nouvelle attaque franche pendant qu'une note sonne : l'ancienne note baisse de 3 dB le temps de l'identification
 constexpr float kPi = 3.14159265358979f, kTwoPi = 6.28318530717959f;
 
 inline float dbToGain (float db) { return std::pow (10.0f, db * 0.05f); }
@@ -364,6 +365,23 @@ private:
             // creux net seulement : avec d'autres cordes qui sonnent, un creux faible derive ; on garde alors la note
             // d'autres cordes sonnent : le creux de la note est moins profond ; on le suit quand meme, mais seulement tout pres
             // de la note identifiee (+/- 0,6 demi-ton), ce qui garde la justesse sans pouvoir deriver vers une autre corde
+            // nouvelle note plus aiguee sans attaque detectee, dont la periode divise celle de la note suivie (ex. Do3 apres
+            // Sol#1 : 5 periodes = 1) : le creux du guidage existe aussi, mais celui de la vraie note est bien plus net
+            if (m > 0)
+                for (int k = 6; k >= 3; --k)
+                {
+                    const int c0 = (int) std::lround ((float) m / (float) k);
+                    if (c0 - 2 < tauMin) continue;
+                    int q = c0; for (int t2 = c0 - 2; t2 <= c0 + 2; ++t2) if (d[(size_t) t2] < d[(size_t) q]) q = t2;
+                    if (q > c0 - 2 && q < c0 + 2 && d[(size_t) q] < 0.08f && d[(size_t) q] < 0.7f * d[(size_t) m])
+                    {
+                        finish (q, d[(size_t) q]);
+#ifdef SYN_DEBUG
+                        std::printf ("   sous-periode %.1f d %.2f (guide %.2f)\n", freq, d[(size_t) q], d[(size_t) m]);
+#endif
+                        return;
+                    }
+                }
             const bool nearAnchor = m > 0 && anchorTau > 0.0f && std::abs ((float) m / anchorTau - 1.0f) < 0.018f;
             if (m > 0 && (d[(size_t) m] < 0.20f || (mixContext && nearAnchor && d[(size_t) m] < 0.50f)))
             {
@@ -378,7 +396,7 @@ private:
             // pas de creux pres de la note : seul un changement franc et net (legato plus large) est propose
             // periode commune de cordes qui sonnent ensemble (sous-multiple de la note suivie) : jamais une nouvelle note sans attaque
             bool subOfCur = false;
-            for (int k = 2; k <= 4 && bestTau > 0; ++k) if (std::abs ((float) bestTau / (expTau * (float) k) - 1.0f) < 0.03f) subOfCur = true;
+            for (int k = 2; k <= 8 && bestTau > 0; ++k) if (std::abs ((float) bestTau / (expTau * (float) k) - 1.0f) < 0.03f) subOfCur = true;
             if (! subOfCur && bestTau >= tauMin && best < 0.12f) { finish (bestTau, best); if (best < 0.08f) anchorTau = (float) bestTau;
 #ifdef SYN_DEBUG
                 std::printf ("   global %.1f d %.2f\n", freq, best);
@@ -432,8 +450,11 @@ private:
     int firstDip (const float* dv, int maxT, int tauMin, float thr = 0.15f) const
     {
         int bt = -1; float bv = 2.0f; bool in = false;
-        for (int tau = tauMin + 1; tau < maxT; ++tau)
-            if (dv[tau] < thr && dv[tau] <= dv[tau - 1] && dv[tau] <= dv[tau + 1]) { in = true; bv = dv[tau]; bt = tau; break; }
+        for (int tau = tauMin; tau <= maxT; ++tau)                          // plus profond creux de la premiere zone sous le seuil
+        {
+            if (dv[tau] < thr) { in = true; if (dv[tau] < bv) { bv = dv[tau]; bt = tau; } }
+            else if (in) break;
+        }
         if (in && bt > 0 && bt < maxT - 1)
         {
             for (int k = 4; k >= 2; --k)                                       // sous-harmonique ?
@@ -490,7 +511,7 @@ private:
         const bool noNewEnergy = En < 1.2f * Ep && Ep > 1e-9f;
         for (int tau = 0; tau <= maxT; ++tau) Dd[tau] = std::max (0.0f, Dn[tau] - Dp[tau]);
         cmnd (Dd, dB, maxT); sharpen (dB, maxT);
-        const int tA = firstDip (dA, maxT, tauMin, 0.22f);
+        int tA = firstDip (dA, maxT, tauMin, 0.22f);
         int tB = firstDip (dB, maxT, tauMin);
         // la difference s'annule aussi a 2 ou 3 fois la periode de la nouvelle note ; si elle s'annule deja (en valeur
         // absolue, rapportee a l'energie nouvelle) a la moitie ou au tiers, c'est la note du dessus qui a ete jouee
@@ -512,10 +533,29 @@ private:
         if (noNewEnergy)
         {
             if (fast) return false;
+            // pas de nouvelle energie (meme corde rejouee, etouffee, frottee) : parmi les creux nets, on prefere une
+            // periode liee a la note qui sonnait (meme note, octave, quinte d'octave) au premier creux venu
+            if (curTauAtOnset > 0.0f)
+            {
+                int bestT = -1; float bestS = 9.0f;
+                for (int t2 = tauMin + 1; t2 < maxT; ++t2)
+                    if (dA[t2] < 0.22f && dA[t2] <= dA[t2 - 1] && dA[t2] <= dA[t2 + 1])
+                    {
+                        const float r = (float) t2 / curTauAtOnset;
+                        bool rel = false;
+                        for (float q : { 1.0f, 2.0f, 0.5f, 3.0f, 1.0f / 3.0f }) if (std::abs (r / q - 1.0f) < 0.03f) rel = true;
+                        const float sc = dA[t2] - (rel ? 0.08f : 0.0f);
+                        if (sc < bestS) { bestS = sc; bestT = t2; }
+                    }
+                if (bestT > 0) tA = bestT;
+            }
             const bool same = tA > 0 && curTauAtOnset > 0.0f && std::abs ((float) tA / curTauAtOnset - 1.0f) <= 0.03f;
-            const bool other = tA > 0 && ! same && dA[tA] < 0.22f;
+            const bool other = tA > 0 && ! same && dA[tA] < 0.22f && ! (curTauAtOnset > 0.0f && std::lround ((float) tA / curTauAtOnset) >= 3 && isMultiple (tA, (int) std::lround (curTauAtOnset)));   // pas la periode commune avec la note d'avant
             if (! other) { if (same || post > (long) (0.06f * dsr)) identifying = false; return false; }
             if (! (lastChoice == 1 && lastCand > 0 && std::abs ((float) tA / (float) lastCand - 1.0f) < 0.03f)) { lastChoice = 1; lastCand = tA; return false; }
+#ifdef SYN_DEBUG
+            std::printf ("  IDENT-SANS-ENERGIE t=%.3f -> %.1f Hz (A d %.2f, cur %.1f)\n", (double) written / dsr, dsr / tA, dA[tA], curTauAtOnset > 0 ? dsr / curTauAtOnset : 0.f);
+#endif
             identifying = false; identified = true; diffMode = false; mixContext = false; anchorTau = (float) tA;
             for (int tau = 0; tau <= maxT; ++tau) d[(size_t) tau] = dA[tau];
             finish (tA, dA[tA]);
@@ -544,6 +584,18 @@ private:
         else if (bOk && (tA < 0 || isMultiple (tA, tB) || dB[tB] < dA[tA] - 0.05f)) choice = 2;
         else if (tA > 0 && ! (bOk && isMultiple (tA, tB))) choice = 1;
         else if (tCur > 0) { choice = 2; tBuse = tCur; }
+        // melange brut dont la periode est un multiple de la note qui sonnait (periode commune de deux cordes, ex.
+        // 222 et 186 Hz -> 37 Hz) : ce n'est pas la note jouee
+        // (peu d'energie nouvelle et la difference ne retrouve pas cette periode ; une vraie note grave jouee sous un
+        // accord, elle, apporte beaucoup d'energie et la difference la confirme)
+        const bool bAgrees = tB > 0 && std::abs ((float) tB / (float) std::max (1, tA) - 1.0f) < 0.03f;
+        if (choice == 1 && ringing && Ep > 0.5f * En && ! bAgrees && curTauAtOnset > 0.0f && std::lround ((float) tA / curTauAtOnset) >= 3 && isMultiple (tA, (int) std::lround (curTauAtOnset)))
+        {
+#ifdef SYN_DEBUG
+            std::printf ("   REGLE mult : A %.1f d %.3f  B %.1f d %.3f Dd %.3g eNew %.3g Ep/En %.2f\n", dsr / tA, dA[tA], tB > 0 ? dsr / tB : 0.f, tB > 0 ? dB[tB] : 9.f, tB > 0 ? Dd[tB] : 0.f, eNew, Ep / En);
+#endif
+            choice = tCur > 0 ? 2 : 0, tBuse = tCur;
+        }
         const bool late = ! fast && post > (long) (0.100f * dsr);
         if (choice == 0) { if (late) identifying = false; return false; }
         const int tc = choice == 1 ? tA : tBuse;
@@ -714,6 +766,7 @@ public:
         for (auto& v : voices) v.reset ((float) rand01());
         envFast = envSlow = 0; amp = 0; lvlPeak = lvl = 0; gateOn = false; synDc[0].reset(); synDc[1].reset(); fEnv = 0; logF = std::log2 (110.0f); logFTarget = logF; haveNote = false;
         holdN = 0; waitN = 0; onsetN = 0; candVotes = 0; candLog = 0;
+        strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.030f * sr);
         slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
         fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
         inHp.set (15.0f, 0.7f, sr); onHp.set (1800.0f, 0.7f, sr); hfFast = hfSlow = 0; hfRing.fill (0.0f); lfRing.fill (0.0f); lfFast = lfSlow = 0; hfPos = hfTick = 0;
@@ -825,13 +878,17 @@ public:
                 hfSlow = mx; lfSlow = ml;
             }
             const bool pick = (envFast > 0.003f && envFast > 1.9f * envSlow + 0.0015f)
-                           || (hfFast > 2.0e-6f && hfFast > 1.6f * hfSlow + 1.0e-6f)
+                           || (hfFast > 2.0e-6f && hfFast > 2.0f * hfSlow + 1.0e-6f)
                            || (lfFast > 1.0e-5f && lfFast > 1.8f * lfSlow + 2.0e-6f);
             if (pick && onsetN == 0)
             {
                 // nouvelle attaque : la note en cours continue (legato) jusqu'a l'identification de la nouvelle note ;
                 // si rien ne sonnait, le synthe attend la hauteur en silence (aucune note fausse au demarrage)
                 onsetN = onsetMax; candVotes = 0;
+                // vrai coup de mediator (forte montee) ou simple frottement / effleurement de corde : seul un vrai coup
+                // coupe la note en cours et laisse passer l'attaque de la guitare
+                strongPick = envFast > 2.4f * envSlow + 0.002f || hfFast > 3.0f * hfSlow + 2.0e-6f || lfFast > 2.6f * lfSlow + 4.0e-6f;
+                pickAge = 0;
                 waitN = (haveNote && gateOn && amp > 0.0005f) ? 0 : waitMax;     // une note sonne : elle continue jusqu'a l'identification
 #ifdef SYN_DEBUG
                 std::printf ("  pick env %.4f/%.4f hf %.4f/%.4f\n", envFast, envSlow, hfFast, hfSlow);
@@ -872,6 +929,9 @@ public:
                     {
                         if (newNote || waitN > 0 || jump > 0.06f) { logF = lf; slope = lead = 0.0f; }   // la note change d un coup, sans glissement
                         if (ident) { fEnv = 1.0f; noteMax = envFast; }                   // claquement de filtre sur la note jouee
+#ifdef SYN_DEBUG
+                        if (std::abs (lf - logFTarget) > 0.5f) std::printf ("  SAUT %.1f -> %.1f Hz ident %d newNote %d waitN %d votes %d need %d busy %d\n", std::exp2 (logFTarget), f, (int) ident, (int) newNote, waitN, candVotes, need, (int) tracker.busy());
+#endif
                         logFTarget = lf; haveNote = true; holdN = holdMax; waitN = 0;
                         if (newNote) candVotes = 0;
                     }
@@ -908,8 +968,9 @@ public:
             else if (lvl < 0.0014f) gateOn = false;
             // nouvelle attaque pendant qu'une note sonne : l'ancienne note se tait en ~5 ms (jamais sa hauteur sur la
             // nouvelle attaque), l'attaque de la guitare comble le temps d'identification, puis la nouvelle note part
-            const bool swapping = haveNote && curEng != 3 && tracker.busy();
-            const float target = (gateOn && waitN == 0 && ! swapping) ? lvlC : 0.0f;
+            const bool swapping = strongPick && haveNote && curEng != 3 && tracker.busy();
+            if (pickAge < 1 << 20) ++pickAge;
+            const float target = (gateOn && waitN == 0) ? lvlC * (swapping ? kDuck : 1.0f) : 0.0f;
             amp = target > amp ? target + (amp - target) * atkC : target + (amp - target) * ((waitN > 0 || swapping) ? cutC : relC);
             fEnv *= fEnvC;
 
@@ -950,7 +1011,7 @@ public:
             // attaque instantanee : pendant les quelques ms ou la note est identifiee (depuis le silence), le synthe laisse
             // passer l'attaque du mediator de la guitare, puis se fond dans la note du synthe (aucun trou au debut de la note)
             {
-                const float fillT = ((waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;
+                const float fillT = (strongPick && pickAge < fillMaxN && (waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;   // 30 ms au plus
                 fillAmt += (fillT > fillAmt ? fillUpC : fillDnC) * (fillT - fillAmt);
                 if (fillAmt > 1.0e-4f) { synL += 0.85f * fillAmt * xl * synOn; synR += 0.85f * fillAmt * xr * synOn; }
             }
@@ -1312,6 +1373,7 @@ private:
     DcBlock synDc[2];
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
     bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
+    bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440;
     float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
 
     Smooth sMix, sSynMix, sIn, sOut, sDist, sModD, sModM, sRingHz, sRingM, sCrHz, sBits, sVerbMs, sVerbM, sActive;

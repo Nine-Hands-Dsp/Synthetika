@@ -15,7 +15,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = sys.argv[1]
 OUT = sys.argv[2]
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 TMP = os.path.join(os.path.dirname(os.path.abspath(OUT)), "_notice_tmp"); os.makedirs(TMP, exist_ok=True)
 ASSETS = os.path.join(ROOT, "tools", "manual_assets")
 FONTS = os.path.join(ASSETS, "fonts")
@@ -171,7 +171,7 @@ def story():
                       img(synth_img, 52 * mm)]], colWidths=[W - 56 * mm, 56 * mm], style=[("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
     f.append(P("Jouer Synthetika", "h2"))
     f += bullets(["Suivi de hauteur : de F0 (≈ 20 Hz : guitares 7 et 8 cordes accordées très bas, basse 5 cordes) jusqu'au-dessus de C6. Chaque attaque est détectée : la nouvelle note démarre directement à la bonne hauteur, sans glissement (≈ 15 ms sur une guitare, environ une à deux périodes de la note dans le grave).",
-                  "Attaque instantanée : pendant ces quelques millisecondes, le synthé laisse passer l'attaque du médiator de la guitare puis se fond dans la note du synthé ; quand une nouvelle note est attaquée, l'ancienne se tait en 2,5 ms : jamais de trou, jamais l'ancienne hauteur sur la nouvelle attaque (sauf Strings, qui garde sa montée lente).",
+                  "Attaque instantanée : sur un vrai coup de médiator, le synthé laisse passer l'attaque de la guitare le temps d'identifier la note, puis se fond dans la note du synthé ; la note qui sonnait baisse légèrement (3 dB) pendant ce temps. Un effleurement, un frottement ou une main posée sur les cordes ne coupe jamais le son (sauf Strings, qui garde sa montée lente).",
                   "Bends, vibratos, slides et legato (hammer-on, pull-off) sont suivis en continu, analyse toutes les 1,5 ms ; quand la hauteur file régulièrement (slide, vibrato), le synthé anticipe le retard d'analyse et suit le doigt ; un saut d'octave parasite est filtré.",
                   "Signal trop faible : montez INPUT.",
                   "Arpèges laissés sonner : à chaque attaque, la note jouée est identifiée en comparant le son juste après et juste avant ; les cordes qui sonnent encore ne la troublent pas. Sur un accord plaqué, le synthé ne suit qu'une note.",

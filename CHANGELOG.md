@@ -1,5 +1,13 @@
 # Synthetika - historique des modifications
 
+## 1.5.1 (20 déc. 2026)
+- Décrochages corrigés : une nouvelle attaque ne coupe plus la note du synthé. Seul un vrai coup de médiator (forte montée du signal) la baisse légèrement (3 dB) le temps d'identifier la nouvelle note ; un effleurement, un frottement ou une main posée sur les cordes ne fait plus aucun trou. L'attaque de la guitare n'est transmise que sur un vrai coup de médiator, 30 ms au plus.
+- Détection d'attaque revenue à la sensibilité de la 1.4.1 (moins de fausses attaques en jouant ou en touchant les cordes).
+- Plus de fausse note très grave sous deux cordes qui sonnent ensemble (ex. 222 + 186 Hz lus 37 Hz pendant une seconde) : la période commune de deux cordes n'est plus prise pour la note jouée.
+- Note plus aiguë jouée juste après une note grave sans attaque détectée (ex. Do3 après Sol#1) : reconnue tout de suite au lieu de rester sur la note grave.
+- Corde grave rejouée ou étouffée (chug, palm mute) : la note retrouvée est la note qui sonnait (ou son octave), plus une hauteur au hasard.
+- Mesuré sur la prise DI réelle : autant de creux de son que la 1.4.1 (39 contre 38 sur une minute), justesse revenue à son niveau (4,4 % de trames hors note contre 6,2 % en 1.5.0).
+
 ## 1.5.0 (19 déc. 2026)
 - Nouvel OCTAVER (façon OC-2 / POG), indépendant du mode Harmony : octave -2, octave -1 et octave +1, chacune avec son niveau, plus un interrupteur ON, dans le bandeau du bas (titre OCTAVER aligné sur BYPASS). Il part directement du son de la guitare (passages par zéro), reste accroché à la corde cycle par cycle (slides, bends, vibrato) et prend le volume de la note jouée. Dès que la note est identifiée, il prend sa hauteur exacte ; quand une nouvelle note est attaquée pendant qu'une autre sonne, il se tait le temps de l'identifier (jamais l'octave d'une autre corde). Aucun clic aux recalages de phase. Les quatre réglages sont automatisables et assignables en MIDI Learn.
 - Nouveaux presets : Sub Octaver, Octave Fuzz, Deep + Sub.

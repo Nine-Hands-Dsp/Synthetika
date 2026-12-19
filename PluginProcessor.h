@@ -21,6 +21,7 @@ struct SynthPreset
     bool crushOn; float crush, bits;
     bool verbOn; float verbTime, verbMix;
     int order;
+    bool octOn = false; float oct2 = 0.0f, oct1 = 70.0f, octUp = 0.0f;   // octaver : niveaux -2 / -1 / +1 (%)
 };
 
 class SynthetikaProcessor : public juce::AudioProcessor, private juce::Timer
@@ -76,7 +77,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 26;
+    static constexpr int numLearn = 30;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];

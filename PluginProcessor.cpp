@@ -24,6 +24,9 @@ static const SynthPreset factoryPresets[] =
     { "Guitar + Synth", 0, 100, 0, true, 50, 0, 7, 12, false, 30, 0, 0, true, 25, 45, false, 440, 50, false, 0, 24, false, 260, 18, 0 },
     { "Bit Choir",             0, 100,  0,  true, 100, 3,  7,  12,   false, 30, 0, 0,   true,  40, 60,  false, 440, 50,  true, 40, 10,   true, 700, 35,  4 },
     { "Dry Guitar FX", 0, 100, 0, false, 100, 0, 7, 12, true, 35, 2, 0, false, 30, 50, true, 120, 35, false, 0, 24, true, 300, 18, 0 },
+    { "Sub Octaver",           0, 100,  0,  false, 100, 0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 35, 80, 0 },
+    { "Octave Fuzz",           0, 100,  0,  false, 100, 0,  7,  12,   true,  55, 1, 1,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 0, 45, 75 },
+    { "Deep + Sub",            0, 100,  0,  true,  85,  0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 40, 60, 0 },
 };
 
 int SynthetikaProcessor::getNumFactoryPresets() { return (int) std::size (factoryPresets); }
@@ -62,6 +65,10 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "int2",      "Interval 2",     learnSelector },
         { "order",     "Effect Order",   learnSelector },
         { "footswitch","Bypass",     learnFootswitch },
+        { "oct2",      "Octave -2",      learnContinuous },
+        { "oct1",      "Octave -1",      learnContinuous },
+        { "octUp",     "Octave +1",      learnContinuous },
+        { "octOn",     "Octaver On",     learnToggle },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -119,6 +126,10 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("verbMix", "Gated Reverb Mix", { 0.0f, 100.0f, 0.01f }, d.verbMix, pct);
     ch ("order", "Effect Order", { "Bitcrush > Ring Mod > Reverb", "Bitcrush > Reverb > Ring Mod", "Ring Mod > Bitcrush > Reverb",
                                    "Ring Mod > Reverb > Bitcrush", "Reverb > Bitcrush > Ring Mod", "Reverb > Ring Mod > Bitcrush" }, d.order);
+    bl ("octOn", "Octaver On", d.octOn);
+    fl ("oct2", "Octave -2", { 0.0f, 100.0f, 0.01f }, d.oct2, pct);
+    fl ("oct1", "Octave -1", { 0.0f, 100.0f, 0.01f }, d.oct1, pct);
+    fl ("octUp", "Octave +1", { 0.0f, 100.0f, 0.01f }, d.octUp, pct);
     bl ("footswitch", "Footswitch", true);
     ch ("midiFsMode", "MIDI Footswitch Mode", { "Latching (127 / 0)", "Momentary (toggle)" }, 0);
     return { p.begin(), p.end() };
@@ -126,9 +137,9 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
 
 static const char* const rawIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                       "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                      "order", "footswitch", "midiFsMode" };
+                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp" };
 enum { rIn, rMix, rOut, rSynOn, rSynMix, rEng, rInt1, rInt2, rDistOn, rDistGain, rDistMode, rDistPos, rModOn, rModDepth, rModMix, rRingOn, rRingFreq, rRingMix,
-       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, numRaw };
+       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, numRaw };
 
 SynthetikaProcessor::SynthetikaProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
@@ -297,6 +308,10 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.verbMix  = cont (12, rVerbMix) * 0.01f;
     p.order    = jlimit (0, 5, roundToInt (rv (rOrder)));
     p.active   = rv (rFs) > 0.5f;
+    p.octOn    = rv (rOctOn) > 0.5f;
+    p.oct2     = cont (26, rOct2) * 0.01f;
+    p.oct1     = cont (27, rOct1) * 0.01f;
+    p.octUp    = cont (28, rOctUp) * 0.01f;
 }
 
 void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -344,6 +359,7 @@ void SynthetikaProcessor::applyPreset (const SynthPreset& p)
     setParamValue ("crushOn", p.crushOn ? 1.0f : 0.0f); setParamValue ("crush", p.crush); setParamValue ("bits", p.bits);
     setParamValue ("verbOn", p.verbOn ? 1.0f : 0.0f); setParamValue ("verbTime", p.verbTime); setParamValue ("verbMix", p.verbMix);
     setParamValue ("order", (float) p.order);
+    setParamValue ("octOn", p.octOn ? 1.0f : 0.0f); setParamValue ("oct2", p.oct2); setParamValue ("oct1", p.oct1); setParamValue ("octUp", p.octUp);
 }
 
 void SynthetikaProcessor::applyFactoryPreset (int i)

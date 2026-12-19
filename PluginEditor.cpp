@@ -17,7 +17,19 @@ namespace
     const KnobMap knobMap[] = {
         { "synthMix", "synthMix", -1 }, { "gain", "distGain", -1 }, { "modDepth", "modDepth", -1 }, { "modMix", "modMix", -1 },
         { "ringFreq", "ringFreq", 3 }, { "ringMix", "ringMix", 3 }, { "crush", "crush", 4 }, { "bits", "bits", 4 },
-        { "verbTime", "verbTime", 5 }, { "verbMix", "verbMix", 5 }, { "input", "input", -1 }, { "mix", "mix", -1 }, { "output", "output", -1 } };
+        { "verbTime", "verbTime", 5 }, { "verbMix", "verbMix", 5 }, { "input", "input", -1 }, { "mix", "mix", -1 }, { "output", "output", -1 },
+        { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 } };
+
+    // OCTAVER : plaque dans le bandeau du bas, entre le footswitch et le logo (repere 1175 x 900)
+    namespace oct
+    {
+        const Rectangle<float> frame { 673.948f, 758.0f, 468.112f, 84.0f };   // bords exterieurs du trait alignes sur les colonnes 4 a 6 (BITCRUSH ... GATED REVERB), haut sur la ligne de BYPASS
+        constexpr float titleX = 721.0f, knobY = 811.0f, knobR = 19.5f, labelY = 776.0f;
+        const float knobX[3] = { 748.0f, 842.0f, 936.0f };
+        const char* const ids[3] = { "oct2", "oct1", "octUp" };
+        const char* const labels[3] = { "-2 OCT", "-1 OCT", "+1 OCT" };
+        const Point<float> onC { 1066.0f, 811.0f };
+    }
 
     const char* const onIds[6] = { "synthOn", "distOn", "modOn", "ringOn", "crushOn", "verbOn" };
     // ordre des effets : 0 bitcrush, 1 ring mod, 2 reverb -> colonne
@@ -26,7 +38,7 @@ namespace
     // identifiants suivis pour la ligne d'etat et les redessins
     const char* const watchIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                      "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                     "order", "footswitch" };
+                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp" };
     constexpr int numWatch = (int) (sizeof (watchIds) / sizeof (watchIds[0]));
 
     Rectangle<float> centred (Point<float> c, float w, float h) { return { c.x - w * 0.5f, c.y - h * 0.5f, w, h }; }
@@ -233,6 +245,12 @@ void SynthetikaEditor::layoutKnobs()
 {
     for (size_t i = 0; i < knobs.size(); ++i)
     {
+        for (int j = 0; j < 3; ++j)
+            if (String (oct::ids[j]) == knobMap[i].layoutId)
+            {
+                const float sz = oct::knobR * 2.5f;
+                knobs[i]->setBounds (scaled ({ oct::knobX[j] - sz * 0.5f, oct::knobY - sz * 0.5f, sz, sz }).reduced (1));
+            }
         for (const auto& k : layout::knobs)
             if (String (k.id) == knobMap[i].layoutId)
             {
@@ -327,6 +345,32 @@ void SynthetikaEditor::buildPrint()
     emblemArea = emblemArea.expanded (16.0f);
     for (const auto& f : layout::frames)
         frames.push_back ({ { f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0 }, f.rad, f.w, Colour (f.col), f.hasGap, { f.gx, f.gy, f.gw, f.gh } });
+
+    // OCTAVER : cadre a titre (comme PRESET), graduations et libelles des trois potards
+    {
+        const Colour cream (0xffece6d8);
+        auto& pr = itemFor (cream, -1);
+        auto title = textPath ("OCTAVER", 14.0f, 0, 0.08f, 0);
+        const float tw = title.getBounds().getWidth();
+        title.applyTransform (AffineTransform::translation (oct::titleX, oct::frame.getY()));
+        pr.addPath (title);
+        frames.push_back ({ oct::frame, 6.0f, 1.4f, cream, true, { oct::titleX - tw * 0.5f - 8.0f, oct::frame.getY() - 3.0f, tw + 16.0f, 6.0f } });
+        for (int j = 0; j < 3; ++j)
+        {
+            auto lb = textPath (oct::labels[j], 12.0f, 0, 0.05f, 0);
+            lb.applyTransform (AffineTransform::translation (oct::knobX[j], oct::labelY));
+            pr.addPath (lb);
+            for (int t = 0; t <= 10; ++t)
+            {
+                const float a = degreesToRadians (-135.0f + 27.0f * (float) t);
+                const float r0 = oct::knobR + 4.0f, r1 = oct::knobR + 7.5f;
+                Path seg; seg.startNewSubPath (oct::knobX[j] + r0 * std::sin (a), oct::knobY - r0 * std::cos (a));
+                seg.lineTo (oct::knobX[j] + r1 * std::sin (a), oct::knobY - r1 * std::cos (a));
+                Path st; PathStrokeType (1.6f, PathStrokeType::mitered, PathStrokeType::butt).createStrokedPath (st, seg);
+                pr.addPath (st);
+            }
+        }
+    }
 
     const float emKey = 13.0f * 1.12f, emOn = 12.5f * 1.12f;
     for (int i = 0; i < 5; ++i) engLabel[i] = textPath (layout::engNames[i], emKey, 0, 0.03f, 0);
@@ -570,6 +614,13 @@ void SynthetikaEditor::paint (Graphics& g)
     drawPresetBar (g);
     drawEmblem (g);
     drawFootswitch (g);
+    {
+        const bool on = proc.plain ("octOn") > 0.5f;
+        g.setOpacity (1.0f);
+        g.drawImage (on ? swOnOn : swOnOff, centred (oct::onC, layout::onSprW, layout::onSprH));
+        g.setColour (onText);
+        g.fillPath (onLabel, AffineTransform::translation (oct::onC.x + 7.0f, oct::onC.y));
+    }
     if (logo != nullptr)
     {
         const auto vb = logo->getDrawableBounds();
@@ -646,7 +697,8 @@ void SynthetikaEditor::timerCallback()
             lastVals[i] = v; changed = i; ++nChanged;
             const String id (watchIds[i]);
             if (! (id == "input" || id == "mix" || id == "output" || id == "synthMix" || id == "distGain" || id.startsWith ("mod") && ! id.endsWith ("On")
-                   || id == "ringFreq" || id == "ringMix" || id == "crush" || id == "bits" || id == "verbTime" || id == "verbMix"))
+                   || id == "ringFreq" || id == "ringMix" || id == "crush" || id == "bits" || id == "verbTime" || id == "verbMix"
+                   || id == "oct2" || id == "oct1" || id == "octUp"))
                 discrete = true;
             if (id == "order") layoutKnobs();
         }
@@ -719,6 +771,7 @@ SynthetikaEditor::Hit SynthetikaEditor::hitAt (Point<float> u) const
         if (Rectangle<float> (layout::intX0, y - 13, layout::intX1 - layout::intX0, 26).contains (u)) { h.kind = hIntDisp; h.a = r; return h; }
     }
     if (u.getDistanceFrom (layout::fsPos) < layout::fsBtnR * 1.45f) { h.kind = hFs; return h; }
+    if (centred (oct::onC, layout::onW + 6, layout::onH + 8).contains (u)) { h.kind = hOctOn; return h; }
     for (int s = 3; s <= 5; ++s)
         if (Rectangle<float> (layout::modX[s], layout::titleY - 18, layout::modW[s], 36).contains (u)) { h.kind = hHandle; h.a = moduleAtSlot (s); return h; }
     return h;
@@ -735,6 +788,7 @@ int SynthetikaEditor::learnIndexForHit (const Hit& h) const
         case hIntArrow:
         case hIntDisp:  return SynthetikaProcessor::learnIndexOf (h.a == 0 ? "int1" : "int2");
         case hFs:       return SynthetikaProcessor::learnIndexOf ("footswitch");
+        case hOctOn:    return SynthetikaProcessor::learnIndexOf ("octOn");
         case hHandle:   return SynthetikaProcessor::learnIndexOf ("order");
         default:        return -1;
     }
@@ -782,6 +836,7 @@ void SynthetikaEditor::mouseDown (const MouseEvent& e)
             break;
         }
         case hOn:         toggleParam (onIds[h.a]); break;
+        case hOctOn:      toggleParam ("octOn"); break;
         case hIntArrow:
         {
             const char* id = h.a == 0 ? "int1" : "int2";

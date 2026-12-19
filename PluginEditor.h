@@ -56,7 +56,7 @@ public:
     void forceRenderScale (float sc) { forcedScale = sc; rebuildCaches (sc); }
 
 private:
-    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle };
+    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle, hOctOn };
     struct Hit { HitKind kind = hNone; int a = -1, b = 0; };
     Hit hitAt (juce::Point<float> u) const;
     int learnIndexForHit (const Hit&) const;

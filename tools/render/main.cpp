@@ -165,12 +165,12 @@ int main (int argc, char** argv)
         PNGImageFormat png; FileOutputStream os (File (out).getChildFile ("capture_bypass.png"));
         os.setPosition (0); os.truncate(); png.writeImageToStream (img, os);
         ed.reset();
-        // la fenetre rouverte doit garder la taille choisie
+        // taille tiree au coin (pas choisie au menu) : la fenetre rouverte reprend la taille par defaut
         std::unique_ptr<AudioProcessorEditor> ed2 (proc.createEditor());
         dynamic_cast<SynthetikaEditor*> (ed2.get())->setScaledHeight (SynthetikaEditor::sizeHeight (2));
         ed2.reset();
         std::unique_ptr<AudioProcessorEditor> ed3 (proc.createEditor());
-        std::printf ("reouverture : hauteur %d (attendu %d)\n", ed3->getHeight(), SynthetikaEditor::sizeHeight (2));
+        std::printf ("reouverture : hauteur %d (attendu %d)\n", ed3->getHeight(), SynthetikaEditor::sizeHeight (0));
         ed3.reset();
     }
     return 0;

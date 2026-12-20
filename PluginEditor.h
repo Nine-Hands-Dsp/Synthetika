@@ -31,6 +31,41 @@ private:
 };
 
 //==============================================================================
+// Editeur de pas de l'arpegiateur (motif STEPS) : panneau en surimpression, 16 pas (note de l'accord ou intervalle,
+// octave, accent, note / silence / liaison), longueur, mode, gate et swing ; ferme par Echap, la croix ou un clic dehors
+//==============================================================================
+class ArpStepEditor : public juce::Component
+{
+public:
+    ArpStepEditor (SynthetikaProcessor& p, juce::Typeface::Ptr bold, juce::Typeface::Ptr med);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    std::function<void()> onClose;
+    float unit = 1.0f;
+    int drawnPlay = -2;
+    static juce::Rectangle<float> panel() { return { 140.0f, 205.0f, 895.0f, 440.0f }; }
+    static juce::Rectangle<float> stepRow() { return { 140.0f, 318.0f, 895.0f, 24.0f }; }
+private:
+    enum Zone { zNone, zClose, zModeChord, zModeIv, zLenDn, zLenUp, zGate, zSwing, zValue, zOct, zAcc, zKind, zOutside };
+    struct Hit { Zone z = zNone; int step = -1; };
+    Hit hitAt (juce::Point<float> u) const;
+    juce::Rectangle<float> col (int k, float y, float h) const;
+    synthetika::pad::ArpStep step (int k) const { return synthetika::pad::ArpStep::unpack (proc.arpSteps[k].load()); }
+    void setStep (int k, const synthetika::pad::ArpStep& s) { proc.setArpStep (k, s.pack()); repaint(); }
+    void changeValue (int k, int d);
+    void setParam (const char* id, float plain);
+    void dragSlider (Zone z, float ux);
+    SynthetikaProcessor& proc;
+    juce::Typeface::Ptr bold, med;
+    Hit drag; float dragY0 = 0.0f; int dragAcc = 0;
+};
+
+//==============================================================================
 class SynthetikaEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -56,7 +91,7 @@ public:
     void forceRenderScale (float sc) { forcedScale = sc; rebuildCaches (sc); }
 
 private:
-    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle, hOctOn, hRingTrack };
+    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle, hOctOn, hRingTrack, hPadSw, hBloom };
     struct Hit { HitKind kind = hNone; int a = -1, b = 0; };
     Hit hitAt (juce::Point<float> u) const;
     int learnIndexForHit (const Hit&) const;
@@ -91,6 +126,8 @@ private:
     void openDrum (int which);
     void toggleParam (const char* id);
     void setChoice (const char* id, int idx);
+    void stepChoice (const char* id, int delta);
+    juce::String dispText (int d) const;
     juce::String statusText (const juce::String& id) const;
     void showStatus (const juce::String& id);
 
@@ -123,7 +160,7 @@ private:
     double lastPaintMs = 0, repaintAskedMs = 0, lastScaleCheckMs = 0, lastRendererCheckMs = 0;
 
     // etat affiche
-    float lastVals[40] {};
+    float lastVals[64] {};
     int lastPresetCounter = -1;
     juce::String presetLine, statusLine;
     double statusUntil = 0;
@@ -135,6 +172,10 @@ private:
     // glisser une colonne (Ring Mod, Bitcrush, Gated Reverb)
     int dragModule = -1; float dragStartX = 0, dragOffset = 0;
     std::unique_ptr<DrumSelector> drum;
+    std::unique_ptr<ArpStepEditor> arpEd;
+public:
+    void openArpEditor();
+private:
     juce::String learnLine; double learnUntil = 0;
     int lastMidi = 0, midiFlash = 0;
 

@@ -16,7 +16,8 @@ namespace layout
         { "input", 785.500f, 91.000f, 27.000f, 67.500f },
         { "mix", 926.000f, 91.000f, 27.000f, 67.500f },
         { "output", 1066.510f, 91.000f, 27.000f, 67.500f },
-        { "synthMix", 191.240f, 325.000f, 42.000f, 105.000f },
+        { "synthMix", 111.240f, 325.000f, 42.000f, 105.000f },
+        { "swell", 271.240f, 325.000f, 42.000f, 105.000f },          // 1.9.0
         { "gain", 432.490f, 325.000f, 32.000f, 80.000f },
         { "modDepth", 591.000f, 325.000f, 32.000f, 80.000f },
         { "modMix", 591.000f, 534.000f, 32.000f, 80.000f },
@@ -27,7 +28,7 @@ namespace layout
         { "verbTime", 1066.510f, 325.000f, 32.000f, 80.000f },
         { "verbMix", 1066.510f, 534.000f, 32.000f, 80.000f },
     };
-    constexpr int numKnobs = 13;
+    constexpr int numKnobs = 14;
     // serigraphie : police 0 = Poppins Bold, 1 = Poppins Medium ; anchor 0 centre, 1 gauche, 2 droite ; mod = colonne qui la porte (-1 fixe)
     struct Txt { const char* s; float em, x, y, track; juce::uint32 col; int font, anchor, mod; float rot, sy; bool ink; };   // sy : etirement vertical du glyphe ; ink : centre sur le trace
     const Txt texts[] = {
@@ -47,12 +48,19 @@ namespace layout
         { "RING MOD", 19.600f, 756.500f, 207.000f, 0.050f, 0xff1c1a20, 0, 0, 3, 0.000f, 1.000f, false },
         { "BITCRUSH", 19.600f, 915.000f, 207.000f, 0.050f, 0xff1c1a20, 0, 0, 4, 0.000f, 1.000f, false },
         { "GATED REVERB", 15.120f, 1073.510f, 207.000f, 0.050f, 0xff1c1a20, 0, 0, 5, 0.000f, 1.000f, false },
-        { "MIX", 16.800f, 191.240f, 259.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
-        { "0", 12.880f, 141.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
-        { "100%", 12.880f, 241.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "MIX", 16.800f, 111.240f, 259.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "0", 12.880f, 61.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "100%", 12.880f, 161.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "SWELL", 16.800f, 271.240f, 259.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "OFF", 12.880f, 221.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "4s", 12.880f, 321.240f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
         { "ENGINE SELECT", 15.680f, 191.240f, 405.000f, 0.060f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
-        { "INTERVAL 1", 13.776f, 58.240f, 563.000f, 0.030f, 0xff1c1a20, 0, 1, -1, 0.000f, 1.000f, false },
-        { "INTERVAL 2", 13.776f, 58.240f, 595.000f, 0.030f, 0xff1c1a20, 0, 1, -1, 0.000f, 1.000f, false },
+        { "INTERVAL", 11.800f, 58.240f, 561.000f, 0.020f, 0xff1c1a20, 0, 1, -1, 0.000f, 1.000f, false },
+        { "PATTERN", 11.800f, 58.240f, 593.000f, 0.020f, 0xff1c1a20, 0, 1, -1, 0.000f, 1.000f, false },
+        { "RATE", 11.800f, 58.240f, 625.000f, 0.020f, 0xff1c1a20, 0, 1, -1, 0.000f, 1.000f, false },
+        { "HOLD", 15.680f, 78.240f, 663.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "DRONE", 15.680f, 145.240f, 663.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
+        { "ARP", 15.680f, 212.240f, 663.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
         { "GAIN", 16.800f, 432.490f, 259.000f, 0.040f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
         { "0", 12.880f, 407.530f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
         { "100%", 12.880f, 457.450f, 372.000f, 0.030f, 0xff1c1a20, 0, 0, -1, 0.000f, 1.000f, false },
@@ -91,6 +99,28 @@ namespace layout
     };
     struct Line { float x0, y0, x1, y1, w; juce::uint32 col; int mod; };
     const Line lines[] = {
+        { 78.713f, 357.527f, 73.763f, 362.477f, 1.700f, 0xff1c1a20, -1 },
+        { 67.491f, 339.215f, 63.687f, 340.451f, 1.700f, 0xff1c1a20, -1 },
+        { 65.806f, 317.804f, 61.856f, 317.178f, 1.700f, 0xff1c1a20, -1 },
+        { 74.025f, 297.962f, 70.789f, 295.611f, 1.700f, 0xff1c1a20, -1 },
+        { 90.356f, 284.014f, 88.540f, 280.450f, 1.700f, 0xff1c1a20, -1 },
+        { 111.240f, 279.000f, 111.240f, 275.000f, 1.700f, 0xff1c1a20, -1 },
+        { 132.124f, 284.014f, 133.940f, 280.450f, 1.700f, 0xff1c1a20, -1 },
+        { 148.455f, 297.962f, 151.691f, 295.611f, 1.700f, 0xff1c1a20, -1 },
+        { 156.674f, 317.804f, 160.624f, 317.178f, 1.700f, 0xff1c1a20, -1 },
+        { 154.989f, 339.215f, 158.793f, 340.451f, 1.700f, 0xff1c1a20, -1 },
+        { 143.767f, 357.527f, 148.717f, 362.477f, 1.700f, 0xff1c1a20, -1 },
+        { 238.713f, 357.527f, 233.763f, 362.477f, 1.700f, 0xff1c1a20, -1 },
+        { 227.491f, 339.215f, 223.687f, 340.451f, 1.700f, 0xff1c1a20, -1 },
+        { 225.806f, 317.804f, 221.856f, 317.178f, 1.700f, 0xff1c1a20, -1 },
+        { 234.025f, 297.962f, 230.789f, 295.611f, 1.700f, 0xff1c1a20, -1 },
+        { 250.356f, 284.014f, 248.540f, 280.450f, 1.700f, 0xff1c1a20, -1 },
+        { 271.240f, 279.000f, 271.240f, 275.000f, 1.700f, 0xff1c1a20, -1 },
+        { 292.124f, 284.014f, 293.940f, 280.450f, 1.700f, 0xff1c1a20, -1 },
+        { 308.455f, 297.962f, 311.691f, 295.611f, 1.700f, 0xff1c1a20, -1 },
+        { 316.674f, 317.804f, 320.624f, 317.178f, 1.700f, 0xff1c1a20, -1 },
+        { 314.989f, 339.215f, 318.793f, 340.451f, 1.700f, 0xff1c1a20, -1 },
+        { 303.767f, 357.527f, 308.717f, 362.477f, 1.700f, 0xff1c1a20, -1 },
         { 763.580f, 112.920f, 758.630f, 117.870f, 1.700f, 0xffece6d8, -1 },
         { 756.017f, 100.580f, 752.213f, 101.816f, 1.700f, 0xffece6d8, -1 },
         { 754.882f, 86.151f, 750.931f, 85.525f, 1.700f, 0xffece6d8, -1 },
@@ -124,17 +154,6 @@ namespace layout
         { 1097.126f, 86.151f, 1101.077f, 85.525f, 1.700f, 0xffece6d8, -1 },
         { 1095.991f, 100.580f, 1099.795f, 101.816f, 1.700f, 0xffece6d8, -1 },
         { 1088.428f, 112.920f, 1093.378f, 117.870f, 1.700f, 0xffece6d8, -1 },
-        { 158.713f, 357.527f, 153.763f, 362.477f, 1.700f, 0xff1c1a20, -1 },
-        { 147.491f, 339.215f, 143.687f, 340.451f, 1.700f, 0xff1c1a20, -1 },
-        { 145.806f, 317.804f, 141.856f, 317.178f, 1.700f, 0xff1c1a20, -1 },
-        { 154.025f, 297.962f, 150.789f, 295.611f, 1.700f, 0xff1c1a20, -1 },
-        { 170.356f, 284.014f, 168.540f, 280.450f, 1.700f, 0xff1c1a20, -1 },
-        { 191.240f, 279.000f, 191.240f, 275.000f, 1.700f, 0xff1c1a20, -1 },
-        { 212.124f, 284.014f, 213.940f, 280.450f, 1.700f, 0xff1c1a20, -1 },
-        { 228.455f, 297.962f, 231.691f, 295.611f, 1.700f, 0xff1c1a20, -1 },
-        { 236.674f, 317.804f, 240.624f, 317.178f, 1.700f, 0xff1c1a20, -1 },
-        { 234.989f, 339.215f, 238.793f, 340.451f, 1.700f, 0xff1c1a20, -1 },
-        { 223.767f, 357.527f, 228.717f, 362.477f, 1.700f, 0xff1c1a20, -1 },
         { 46.240f, 405.000f, 115.240f, 405.000f, 1.600f, 0xff1c1a20, -1 },
         { 267.240f, 405.000f, 336.240f, 405.000f, 1.600f, 0xff1c1a20, -1 },
         { 407.036f, 350.456f, 402.086f, 355.406f, 1.700f, 0xff1c1a20, -1 },
@@ -268,7 +287,7 @@ namespace layout
     struct Frame { float x0, y0, x1, y1, rad, w; juce::uint32 col; bool hasGap; float gx, gy, gw, gh; };
     const Frame frames[] = {
         { 48.240f, 54.000f, 568.240f, 128.000f, 6.000f, 1.400f, 0xffece6d8, true, 60.240f, 51.000f, 68.000f, 6.000f },
-        { 48.240f, 545.000f, 334.240f, 613.000f, 6.000f, 1.600f, 0xff1c1a20, false, 0.000f, 0.000f, 0.000f, 0.000f },
+        { 48.240f, 543.000f, 334.240f, 643.000f, 6.000f, 1.600f, 0xff1c1a20, false, 0.000f, 0.000f, 0.000f, 0.000f },   // 1.9.0 : 3 rangees
     };
     // touches ENGINE SELECT (deep, vintage, solo, strings, harmony) et MODE (soft, hard, rich, wavefold)
     const juce::Point<float> engPos[6] = { { 95.240f, 441.000f }, { 191.240f, 441.000f }, { 287.240f, 441.000f }, { 95.240f, 509.000f }, { 191.240f, 509.000f }, { 287.240f, 509.000f } };   // 1.8.0 : POLY en 6e touche
@@ -280,8 +299,11 @@ namespace layout
     const juce::Point<float> ppPos[2] = { { 400.492f, 627.000f }, { 464.492f, 627.000f } };   // PRE, POST
     constexpr float ppW = 46.000f, ppH = 22.000f, ppSprW = 58.000f, ppSprH = 34.000f;
     constexpr float onY = 695.000f, onW = 66.000f, onH = 28.000f, onSprW = 78.000f, onSprH = 40.000f;
-    const float intRows[2] = { 563.000f, 595.000f };
-    constexpr float intX0 = 172.240f, intX1 = 298.240f, intH = 22.0f, intArrowDx = 16.0f;
+    // 1.9.0 : trois rangees de deux ecrans (INTERVAL 1 / 2, ARP motif / octaves, RATE valeur / tempo)
+    const float intRows[3] = { 561.000f, 593.000f, 625.000f };
+    const float dispC[2] = { 171.000f, 271.000f }; constexpr float dispW = 48.0f, intH = 22.0f, dispArrowDx = 35.0f;
+    // interrupteurs HOLD / DRONE / ARP (memes pieces que PRE / POST) et ON du synthe, decale a droite
+    const float padSwX[3] = { 78.240f, 145.240f, 212.240f }; constexpr float synthOnX = 292.240f;
     const juce::Point<float> saveC { 492.240f, 91.000f }, delC { 536.240f, 91.000f };
     const juce::Rectangle<float> presetRect { 64.240f, 72.000f, 400.000f, 38.000f };   // pastille unique barre de presets / ligne d'etat (400 x 38)
     constexpr float presetFont = 23.0f;

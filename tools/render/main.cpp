@@ -170,6 +170,23 @@ int main (int argc, char** argv)
             auto im2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
             FileOutputStream os2 (File (out).getChildFile ("capture_poly.png")); os2.setPosition (0); os2.truncate(); png.writeImageToStream (im2, os2);
         }
+        {   // apercu 1.9.0 : nappes et arpegiateur (HOLD, ARP, SWELL, BLOOM)
+            proc.applyFactoryPreset (SynthetikaProcessor::getNumFactoryPresets() - 1);
+            proc.setParamValue ("padHold", 1.0f); proc.setParamValue ("swell", 45.0f); proc.setParamValue ("arpRate", 3.0f);
+            pump (40);
+            auto im3 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            FileOutputStream os3 (File (out).getChildFile ("capture_pad.png")); os3.setPosition (0); os3.truncate(); png.writeImageToStream (im3, os3);
+            se->setScaledHeight (SynthetikaEditor::sizeHeight (2)); se->forceRenderScale (2.0f); pump (40);
+            auto im4 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            FileOutputStream os4 (File (out).getChildFile ("capture_pad_743.png")); os4.setPosition (0); os4.truncate(); png.writeImageToStream (im4, os4);
+            proc.applyFactoryPreset (SynthetikaProcessor::getNumFactoryPresets() - 2);   // Step Pulse (motif STEPS)
+            pump (20);
+            auto im5 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            FileOutputStream os5 (File (out).getChildFile ("capture_steps.png")); os5.setPosition (0); os5.truncate(); png.writeImageToStream (im5, os5);
+            se->openArpEditor(); pump (20);
+            auto im6 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            FileOutputStream os6 (File (out).getChildFile ("capture_arpedit.png")); os6.setPosition (0); os6.truncate(); png.writeImageToStream (im6, os6);
+        }
         ed.reset();
         // taille tiree au coin (pas choisie au menu) : la fenetre rouverte reprend la taille par defaut
         std::unique_ptr<AudioProcessorEditor> ed2 (proc.createEditor());

@@ -69,6 +69,7 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "oct1",      "Octave -1",      learnContinuous },
         { "octUp",     "Octave +1",      learnContinuous },
         { "octOn",     "Octaver On",     learnToggle },
+        { "gate",      "Noise Gate",     learnContinuous },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -130,6 +131,8 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("oct2", "Octave -2", { 0.0f, 100.0f, 0.01f }, d.oct2, pct);
     fl ("oct1", "Octave -1", { 0.0f, 100.0f, 0.01f }, d.oct1, pct);
     fl ("octUp", "Octave +1", { 0.0f, 100.0f, 0.01f }, d.octUp, pct);
+    // NOISE GATE (hors presets : reglage de la guitare et de la chaine) ; potard au minimum = OFF
+    fl ("gate", "Noise Gate", { -91.0f, -20.0f, 0.01f }, -60.0f, [] (float v, int) { return v <= -90.5f ? String ("OFF") : String (roundToInt (v)) + " dB"; });
     bl ("footswitch", "Footswitch", true);
     ch ("midiFsMode", "MIDI Footswitch Mode", { "Latching (127 / 0)", "Momentary (toggle)" }, 0);
     return { p.begin(), p.end() };
@@ -137,9 +140,9 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
 
 static const char* const rawIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                       "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp" };
+                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate" };
 enum { rIn, rMix, rOut, rSynOn, rSynMix, rEng, rInt1, rInt2, rDistOn, rDistGain, rDistMode, rDistPos, rModOn, rModDepth, rModMix, rRingOn, rRingFreq, rRingMix,
-       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, numRaw };
+       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, numRaw };
 
 SynthetikaProcessor::SynthetikaProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
@@ -312,6 +315,7 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.oct2     = cont (26, rOct2) * 0.01f;
     p.oct1     = cont (27, rOct1) * 0.01f;
     p.octUp    = cont (28, rOctUp) * 0.01f;
+    p.gateDb   = cont (30, rGate);
 }
 
 void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -341,6 +345,7 @@ void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
     engine.process (io, nCh, n, p);
     inLevel.store (engine.inPeak, std::memory_order_relaxed);
     outLevel.store (engine.outPeak, std::memory_order_relaxed);
+    gateLevel.store (engine.ngOff ? 0.0f : engine.ng, std::memory_order_relaxed);   // LED du noise gate
     trackedHz.store (engine.trackedHz(), std::memory_order_relaxed);
     sampleClock += n;
 }

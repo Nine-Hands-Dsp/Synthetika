@@ -18,7 +18,15 @@ namespace
         { "synthMix", "synthMix", -1 }, { "gain", "distGain", -1 }, { "modDepth", "modDepth", -1 }, { "modMix", "modMix", -1 },
         { "ringFreq", "ringFreq", 3 }, { "ringMix", "ringMix", 3 }, { "crush", "crush", 4 }, { "bits", "bits", 4 },
         { "verbTime", "verbTime", 5 }, { "verbMix", "verbMix", 5 }, { "input", "input", -1 }, { "mix", "mix", -1 }, { "output", "output", -1 },
-        { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 } };
+        { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 }, { "gate", "gate", -1 } };
+
+    // NOISE GATE : potard du bandeau du haut, entre la plaque PRESET et INPUT (meme potard, memes graduations et memes
+    // inscriptions que INPUT / MIX / OUTPUT), LED verte dessous : allumee quand le gate laisse passer le son
+    namespace gk
+    {
+        const Point<float> c { 645.0f, 91.0f }, led { 645.0f, 148.0f };
+        constexpr float size = 67.5f, tick0 = 31.0f, tick1 = 35.0f;
+    }
 
     // OCTAVER : plaque dans le bandeau du bas, entre le footswitch et le logo (repere 1175 x 900)
     namespace oct
@@ -38,7 +46,7 @@ namespace
     // identifiants suivis pour la ligne d'etat et les redessins
     const char* const watchIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                      "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp" };
+                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate" };
     constexpr int numWatch = (int) (sizeof (watchIds) / sizeof (watchIds[0]));
 
     Rectangle<float> centred (Point<float> c, float w, float h) { return { c.x - w * 0.5f, c.y - h * 0.5f, w, h }; }
@@ -245,6 +253,8 @@ void SynthetikaEditor::layoutKnobs()
 {
     for (size_t i = 0; i < knobs.size(); ++i)
     {
+        if (String ("gate") == knobMap[i].layoutId)
+            knobs[i]->setBounds (scaled ({ gk::c.x - gk::size * 0.5f, gk::c.y - gk::size * 0.5f, gk::size, gk::size }).reduced (1));
         for (int j = 0; j < 3; ++j)
             if (String (oct::ids[j]) == knobMap[i].layoutId)
             {
@@ -369,6 +379,29 @@ void SynthetikaEditor::buildPrint()
                 Path st; PathStrokeType (1.6f, PathStrokeType::mitered, PathStrokeType::butt).createStrokedPath (st, seg);
                 pr.addPath (st);
             }
+        }
+    }
+
+    // NOISE GATE : inscriptions et graduations comme INPUT / MIX / OUTPUT
+    {
+        const Colour cream (0xffece6d8);
+        auto& pr = itemFor (cream, -1);
+        auto put = [&] (const char* t, float em, float track, float x, float y)
+        {
+            auto p = textPath (t, em, 0, track, 0);
+            p.applyTransform (AffineTransform::translation (x, y));
+            pr.addPath (p);
+        };
+        put ("GATE", 15.0f, 0.06f, gk::c.x, 39.0f);
+        put ("OFF", 11.5f, 0.03f, gk::c.x - 21.06f, 133.0f);
+        put ("-20", 11.5f, 0.03f, gk::c.x + 21.06f, 133.0f);
+        for (int t = 0; t <= 10; ++t)
+        {
+            const float a = degreesToRadians (-135.0f + 27.0f * (float) t);
+            Path seg; seg.startNewSubPath (gk::c.x + gk::tick0 * std::sin (a), gk::c.y - gk::tick0 * std::cos (a));
+            seg.lineTo (gk::c.x + gk::tick1 * std::sin (a), gk::c.y - gk::tick1 * std::cos (a));
+            Path st; PathStrokeType (1.7f, PathStrokeType::mitered, PathStrokeType::butt).createStrokedPath (st, seg);
+            pr.addPath (st);
         }
     }
 
@@ -610,6 +643,7 @@ void SynthetikaEditor::paint (Graphics& g)
     };
     led (layout::ledIn, Colour (0xff50e65a), ledIn);
     led (layout::ledOut, Colour (0xffff3c32), ledOut);
+    led (gk::led, Colour (0xff50e65a), ledGate);
 
     drawPresetBar (g);
     drawEmblem (g);
@@ -698,7 +732,7 @@ void SynthetikaEditor::timerCallback()
             const String id (watchIds[i]);
             if (! (id == "input" || id == "mix" || id == "output" || id == "synthMix" || id == "distGain" || id.startsWith ("mod") && ! id.endsWith ("On")
                    || id == "ringFreq" || id == "ringMix" || id == "crush" || id == "bits" || id == "verbTime" || id == "verbMix"
-                   || id == "oct2" || id == "oct1" || id == "octUp"))
+                   || id == "oct2" || id == "oct1" || id == "octUp" || id == "gate"))
                 discrete = true;
             if (id == "order") layoutKnobs();
         }
@@ -712,7 +746,7 @@ void SynthetikaEditor::timerCallback()
         nChanged = 0; statusUntil = 0;
         askRepaintUnits (layout::presetRect.expanded (60, 4));
     }
-    if (nChanged == 1 && ! presetChanged) { showStatus (watchIds[changed]); proc.markModified(); }
+    if (nChanged == 1 && ! presetChanged) { showStatus (watchIds[changed]); if (String (watchIds[changed]) != "gate") proc.markModified(); }   // le gate ne fait pas partie des presets
     if (discrete) repaint();
 
     // MIDI Learn : attente puis confirmation dans la ligne d'etat
@@ -743,6 +777,11 @@ void SynthetikaEditor::timerCallback()
     const float fsTarget = proc.plain ("footswitch") > 0.5f ? 1.0f : 0.0f;
     fsLevel += (fsTarget - fsLevel) * (fsTarget > fsLevel ? 0.45f : 0.28f);
     if (std::abs (fsLevel - fsTarget) < 0.003f) fsLevel = fsTarget;
+    // LED du noise gate : allumee quand le gate laisse passer la guitare (eteinte s'il ferme, ou s'il est sur OFF)
+    const float gTarget = jlimit (0.0f, 1.0f, proc.gateLevel.load());
+    ledGate += (gTarget - ledGate) * (gTarget > ledGate ? 0.45f : 0.28f);
+    if (std::abs (ledGate - gTarget) < 0.003f) ledGate = gTarget;
+    if (std::abs (ledGate - drawnLedGate) > 0.01f || (ledGate == gTarget && ledGate != drawnLedGate)) { drawnLedGate = ledGate; askRepaintUnits (centred (gk::led, 36, 36)); }
     if (std::abs (ledIn - drawnLedIn) > 0.01f) { drawnLedIn = ledIn; askRepaintUnits (centred (layout::ledIn, 36, 36)); }
     if (std::abs (ledOut - drawnLedOut) > 0.01f) { drawnLedOut = ledOut; askRepaintUnits (centred (layout::ledOut, 36, 36)); }
     if (std::abs (fsLevel - drawnFs) > 0.004f) { drawnFs = fsLevel; askRepaintUnits (centred (layout::fsPos, 120, 120)); askRepaintUnits (emblemArea); }

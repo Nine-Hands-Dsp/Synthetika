@@ -77,7 +77,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 30;
+    static constexpr int numLearn = 31;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];
@@ -86,7 +86,7 @@ public:
     std::atomic<int> midiCounter { 0 };
 
     // ---------------- affichage ----------------
-    std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, trackedHz { 0.0f };
+    std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, trackedHz { 0.0f }, gateLevel { 0.0f };
     std::atomic<int> uiSizeIdx { -1 };   // taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
     std::atomic<int> uiHeight { 0 };
 

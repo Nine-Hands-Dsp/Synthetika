@@ -13,7 +13,9 @@
 #include <vector>
 #include <algorithm>
 #include <cstdint>
+#include <atomic>
 #include "OctaveBank.h"
+#include "PadDSP.h"
 
 namespace synthetika
 {
@@ -647,6 +649,16 @@ struct Params
     int   order = 0;          // 0 C R V, 1 C V R, 2 R C V, 3 R V C, 4 V C R, 5 V R C
     bool  octOn = false; float oct2 = 0, oct1 = 0.7f, octUp = 0;   // octaver : niveaux -2 / -1 / +1
     float gateDb = -60.0f;                                        // noise gate : seuil de -90 a -20 dBFS (en dessous de -90,5 : coupe)
+    // 1.9.0 : nappes, drones, pads, arpegiateur
+    float swell = 0.0f;                                           // SWELL 0..1 (0 = coupe, puis 30 ms a 4 s)
+    bool  padHold = false, padDrone = false, arpOn = false;
+    int   arpPattern = 0, arpOct = 1, arpRate = 4, arpTempo = 0;  // arpTempo 0 = tempo du projet, sinon 40..240 BPM
+    float arpGate = 0.55f, arpSwing = 0.0f;                       // duree des notes (part du pas), swing 0..1
+    int   arpLength = 8; bool arpStepInterval = false;           // motif STEPS : longueur, mode intervalle (sinon degres)
+    std::uint32_t arpSteps[16] {};                                // pas programmes (pad::ArpStep::pack)
+    bool  verbBloom = false;
+    // tempo de l'hote (rempli par le processeur a chaque bloc)
+    double hostPpq = 0.0; float hostBpm = 0.0f; bool hostPlaying = false;
     bool  active = true;
 };
 
@@ -715,7 +727,13 @@ public:
         ngEnv = 0.0f; ngOpen = false; ngHold = 0; ngDb = -100.0f; ngThr = -60.0f; ngHp1.reset(); ngHp2.reset(); ngHp1.setHz (40.0f, sr); ngHp2.setHz (40.0f, sr);
         octG.reset (sr, 0.01f, 0.0f); sOct2.reset (sr, 0.03f, 0.0f); sOct1.reset (sr, 0.03f, 0.0f); sOctU.reset (sr, 0.03f, 0.0f);
         inPeak = outPeak = 0.0f;
+        holdPad.prepare (sr, 0x1234u); dronePad.prepare (sr, 0x5678u); arpSyn.prepare (sr, 0x9abcu); bloom.prepare (sr);
+        holdState = droneState = 0; capTarget = 0; capLeft = 0; bankRunN = 0; nHeld = 0; droneF = 0.0f;
+        swPh = 1.0f; liveDuck = 0.0f; arpLast = -1; arpSeqPos = 0; arpFree = 0.0; arpHadNotes = false; nArpSet = 0; arpVoiceRR = 0; bloomX = 0.0f;
+        holdWas = droneWas = false; arpRng = 0x2468aceu;
     }
+    static float swellSeconds (float v) { return v < 0.02f ? 0.0f : 0.03f * std::pow (4.0f / 0.03f, (v - 0.02f) / 0.98f); }
+    int heldCount() const { return nHeld; } int holdStateNow() const { return holdState; } int droneStateNow() const { return droneState; }
 
     float inPeak = 0.0f, outPeak = 0.0f;
     int curEng = 0, wantEng = 0; float engXf = 1.0f;
@@ -770,11 +788,13 @@ public:
         float* L = io[0]; float* R = numCh > 1 ? io[1] : nullptr;
         // octaver : le banc de filtres traite tout le bloc d'avance (meme signal que l'analyse : guitare apres INPUT)
         {
-            const bool polyNeed = wantEng == 5 || curEng == 5;
+            const bool padNeed = p.padHold || p.padDrone || p.arpOn || holdState != 0 || droneState != 0;
+            const bool polyNeed = wantEng == 5 || curEng == 5 || padNeed;
             octBank.polyOn = polyNeed;
             const bool want = p.octOn || octG.v > 0.0f || polyNeed;
-            if (want && ! octRun) octBank.reset();
+            if (want && ! octRun) { octBank.reset(); bankRunN = 0; }
             octRun = want;
+            octBank.setSwell (swellSeconds (p.swell));
             if (octRun)
             {
                 const int m = std::min (n, (int) octBuf.size() - 8);
@@ -782,9 +802,11 @@ public:
                 for (int i = 0; i < m; ++i) octBuf[(size_t) i] = 0.5f * (L[i] + (R ? R[i] : L[i])) * g.next();
                 float* o[4] = { octOut[0].data(), octOut[1].data(), octOut[2].data(), octOut[3].data() };
                 octBank.process (octBuf.data(), m, 0.0f, o);
+                bankRunN += m;
                 for (int v = 0; v < 4; ++v) std::fill (octOut[v].begin() + m, octOut[v].end(), 0.0f);
             }
         }
+        padBlock (p, n);
         // noise gate : seuil de -90 a -20 dBFS, potard au minimum = coupe
         ngOff = p.gateDb <= -90.5f;
         ngThrT = std::clamp (p.gateDb, -90.0f, -20.0f);
@@ -840,12 +862,13 @@ public:
                 std::printf ("  pick env %.4f/%.4f hf %.4f/%.4f\n", envFast, envSlow, hfFast, hfSlow);
 #endif
                 tracker.onset();
+                if (strongPick) swPh = 0.0f;                                     // SWELL : chaque note jouee repart de zero
                 envSlow = envFast; hfRing.fill (hfFast); lfRing.fill (lfFast);                             // nouvelle reference : une seule detection par coup de mediator
             }
             // l'attaque est souvent detectee sur son tout premier clic (aigus, infra-grave), avant que la corde ait monte :
             // on la confirme pendant 4 ms d'apres le niveau d'avant l'attaque (corde grave : avant, ni attaque transmise
             // ni bascule de note, jusqu'a 36 ms de silence au debut d'une note grave en synthe seul)
-            if (! strongPick && pickAge < pickConfirmN && envFast > 2.4f * pickRef + 0.002f) strongPick = true;
+            if (! strongPick && pickAge < pickConfirmN && envFast > 2.4f * pickRef + 0.002f) { strongPick = true; swPh = 0.0f; }
             if (onsetN > 0) --onsetN;
 
             // ---- suivi de hauteur
@@ -949,6 +972,9 @@ public:
 
             // ---- synthe
             float synL = 0.0f, synR = 0.0f;
+            // SWELL facon Slow Gear : montee de volume en cosinus sureleve, relancee a chaque note jouee
+            float swG = 1.0f;
+            if (swInc > 0.0f) { swPh = std::min (1.0f, swPh + swInc); swG = 0.5f - 0.5f * std::cos (kPi * swPh); }
             const float synOn = modOnG[1].next();
             const float modG = modOnG[0].next();
             const float depth = sModD.next() * modG;
@@ -971,7 +997,7 @@ public:
                 const float g = tgt / (polyLv + 1.0e-5f);
                 const float fc = 500.0f + 7500.0f * std::sqrt (std::min (1.0f, tgt / 0.55f));   // plus brillant quand on attaque
                 if ((i & 7) == 0) { polyLp[0].set (fc, 0.62f, sr); polyLp[1].set (fc * 1.25f, 0.55f, sr); }
-                const float y = polyLp[1].lp (polyLp[0].lp (raw)) * g * 0.55f * synOn * engXf;
+                const float y = polyLp[1].lp (polyLp[0].lp (raw)) * g * 0.55f * synOn * engXf;   // SWELL : note par note dans le banc
                 synL = y; synR = y;
             }
             else if (synOn > 0.0001f && haveNote && amp > 1.0e-6f)
@@ -994,8 +1020,8 @@ public:
                 const float norm = eng == 4 ? (p.int2On ? 0.62f : 0.75f) : 1.0f;
                 // copies identiques a la voix centrale (DEPTH a 0) : meme niveau qu'avec la modulation coupee
                 const float comp = 1.0f + 0.40f * mm * std::min (1.0f, depth * 6.0f);   // copies qui battent : niveau moyen conserve
-                synL = norm * comp * (c * (1.0f - 0.5f * mm) + fl * 0.5f * mm) * amp * synOn * engXf;
-                synR = norm * comp * (c * (1.0f - 0.5f * mm) + sh * 0.5f * mm) * amp * synOn * engXf;
+                synL = norm * comp * (c * (1.0f - 0.5f * mm) + fl * 0.5f * mm) * amp * synOn * engXf * swG;
+                synR = norm * comp * (c * (1.0f - 0.5f * mm) + sh * 0.5f * mm) * amp * synOn * engXf * swG;
             }
 
             // attaque instantanee: pendant les quelques ms ou la note est identifiee, le son vient
@@ -1014,9 +1040,18 @@ public:
                 if (fillAmt > 1.0e-4f)
                 {
                     const float lf = std::max (lvlC, 0.75f * (1.0f - std::exp (-2.8f * envFast)));   // niveau immediat de la corde
-                    const float d = 0.42f * lf * col * synOn * fillAmt;        // meme niveau que la voix du synthe
-                    synL += d + 0.30f * fillAmt * xl * synOn; synR += d + 0.30f * fillAmt * xr * synOn;
+                    const float d = 0.42f * lf * col * synOn * fillAmt * swG;  // meme niveau que la voix du synthe
+                    synL += d + 0.30f * fillAmt * xl * synOn * swG; synR += d + 0.30f * fillAmt * xr * synOn * swG;
                 }
+            }
+            // HOLD / ARP : le synthe joue en direct s'efface sous la nappe tenue ou l'arpege (fondu) ; le noise gate ne
+            // s'applique qu'au synthe joue en direct : nappe, drone et arpege tenu continuent quand la guitare se tait
+            liveDuck += duckC * (duckT - liveDuck);
+            synL *= (1.0f - liveDuck) * ng; synR *= (1.0f - liveDuck) * ng;
+            {
+                float pl = 0.0f, pr = 0.0f;
+                padSample (p, i, pl, pr);
+                synL += pl * synOn; synR += pr * synOn;
             }
             synL = synDc[0].run (synL); synR = synDc[1].run (synR);
             // STRINGS : ensemble stereo integre, comme les string machines (Solina, ARP) : nappe large et mouvante
@@ -1034,8 +1069,8 @@ public:
             }
             const float sm = sSynMix.next() * synOn;
             const float gl = xl * ng, gr = xr * ng;                             // guitare apres le noise gate
-            float l = gl * (1.0f - sm) + synL * sm * ng;
-            float r = gr * (1.0f - sm) + synR * sm * ng;
+            float l = gl * (1.0f - sm) + synL * sm;
+            float r = gr * (1.0f - sm) + synR * sm;
             // octaver polyphonique : ajoute aux deux canaux, avant les effets (distorsion, ring, bitcrush, reverb)
             {
                 const float og = octG.next(), o2 = sOct2.next() * og, o1 = sOct1.next() * og, ou = sOctU.next() * og;
@@ -1060,7 +1095,21 @@ public:
                 {
                     case 0: if (gCr > 0.0f)   { float a = l, b = r; crush (a, b, crHz, bits); l += (a - l) * gCr; r += (b - r) * gCr; } break;
                     case 1: if (gRing > 0.0f) { const float car = std::sin (ringPh * kTwoPi); const float m = rM * gRing; l = l * (1 - m) + l * car * m; r = r * (1 - m) + r * car * m; } break;
-                    case 2: if (gVerb > 0.0f) { float wl, wr; verb (l, r, vMs, wl, wr); const float m = vM * gVerb; l = l * (1.0f - 0.5f * m) + wl * m; r = r * (1.0f - 0.5f * m) + wr * m; } break;
+                    case 2: if (gVerb > 0.0f)
+                    {
+                        float wl = 0.0f, wr = 0.0f;
+                        if (p.verbBloom && bloomX == 0.0f) bloom.clear();               // pas d'ancienne queue au rallumage
+                        bloomX += 0.0015f * ((p.verbBloom ? 1.0f : 0.0f) - bloomX);
+                        if (bloomX < 1.0e-4f) bloomX = 0.0f; else if (bloomX > 0.9999f) bloomX = 1.0f;
+                        if (bloomX < 1.0f) verb (l, r, vMs, wl, wr);
+                        if (bloomX > 0.0f)
+                        {
+                            // BLOOM : grande reverb d'ambiance (1 a 20 s, FREEZE en butee)
+                            float bl, br; bloom.run (l, r, vMs * 0.001f, bl, br);
+                            wl += (bl - wl) * bloomX; wr += (br - wr) * bloomX;
+                        }
+                        const float m = vM * gVerb; l = l * (1.0f - 0.5f * m) + wl * m; r = r * (1.0f - 0.5f * m) + wr * m;
+                    } break;
                     default: break;
                 }
             }
@@ -1093,6 +1142,270 @@ public:
     }
 
 private:
+    // ------------------------------------------------------------------ nappes, drones, arpegiateur (1.9.0)
+    // HOLD : l'accord qui sonne (ou le prochain joue) est capture puis tenu
+    // sans fin par de vrais oscillateurs ; le synthe joue en direct s'efface, la guitare seule joue par-dessus.
+    // DRONE : la note la plus grave est tenue en bourdon (avec son octave), le synthe continue au-dessus.
+    // ARP : arpege des notes qui sonnent (ou de l'accord tenu en HOLD), cale sur le tempo du projet ou un tempo choisi.
+    static constexpr float kPadCal = 0.30f, kArpCal = 1.45f, kCapRef = 0.50f;
+    float capLvl = 0.0f, dbgCapLvl = 0.0f, lvlRecent = 0.0f;
+    void padBlock (const Params& p, int n)
+    {
+        const float swSec = swellSeconds (p.swell);
+        // force du jeu des ~1,5 dernieres secondes (crete qui redescend lentement) : niveau de reference des captures
+        lvlRecent = std::max (lvl, lvlRecent * std::exp (-(float) n / (1.5f * sr)));
+        swInc = swSec > 0.0f ? 1.0f / (swSec * sr) : 0.0f;
+        octbank::OctaveEngine::Note tmp[1];
+        // fronts des interrupteurs
+        if (p.padHold && ! holdWas) holdState = 1;
+        if (! p.padHold && holdWas)
+        {
+            if (capTarget == 1) { octBank.captureEnd (tmp, 0); capTarget = 0; }
+            holdState = 0; nHeld = 0;
+            holdPad.releaseAll (std::clamp (1.5f * swSec, 0.35f, 6.0f));
+        }
+        if (p.padDrone && ! droneWas) droneState = 1;
+        if (! p.padDrone && droneWas)
+        {
+            if (capTarget == 2) { octBank.captureEnd (tmp, 0); capTarget = 0; }
+            droneState = 0;
+            dronePad.releaseAll (std::clamp (1.5f * swSec, 1.2f, 8.0f));
+        }
+        holdWas = p.padHold; droneWas = p.padDrone;
+        // capture : une a la fois (HOLD d'abord)
+        if (capTarget == 0) capTarget = holdState == 1 ? 1 : (droneState == 1 ? 2 : 0);
+        if (capTarget != 0)
+        {
+            int& st = capTarget == 1 ? holdState : droneState;
+            if (st == 1)
+            {
+                // le banc doit etre etabli (50 ms), une corde doit sonner, et pas d'attaque toute fraiche (la hauteur
+                // d'une corde est trop haute pendant les ~60 premieres ms)
+                const bool ready = octRun && bankRunN > (long) (0.15f * sr) && octBank.numNotes() > 0 && lvl > 0.002f && pickAge > (int) (0.06f * sr);
+                if (ready) { octBank.captureBegin(); capLeft = (int) (0.06f * sr); st = 2; capLvl = lvlRecent; }
+            }
+            else if (st == 2)
+            {
+                capLeft -= n; capLvl = std::max (capLvl, lvlRecent);
+                if (capLeft <= 0)
+                {
+                    octbank::OctaveEngine::Note nt[6];
+                    const int k = octBank.captureEnd (nt, 6);
+                    if (k == 0) st = 1;                                         // rien d'assez stable : on attend la suite
+                    else { if (capTarget == 1) startHold (nt, k, swSec); else startDrone (nt, k, swSec); st = 3; capTarget = 0; }
+                }
+            }
+            else capTarget = 0;
+        }
+        duckT = (p.arpOn || holdState == 3) ? 1.0f : 0.0f;
+        duckC = 1.0f - std::exp (-1.0f / (std::max (0.04f, 0.35f * std::max (0.12f, swSec)) * sr));
+        // notes de l'arpege
+        if (p.arpOn)
+        {
+            if (holdState == 3 && nHeld > 0) { nArpSet = nHeld; for (int k = 0; k < nHeld; ++k) { arpSet[k] = heldF[k]; arpAge[k] = 0; } }
+            else
+            {
+                // notes jouees : une note entre dans l'arpege apres 15 ms de presence stable (pas les residus d'attaque),
+                // en sort apres 120 ms d'absence ; un harmonique d'une note plus forte n'est jamais une note
+                const int nn = octBank.numNotes();
+                const float amax = octBank.maxNoteA();
+                for (auto& c : arpCand) c.seen = false;
+                for (int j = 0; j < nn; ++j)
+                {
+                    const auto& q = octBank.note (j);
+                    if (q.a < 0.08f * amax) continue;
+                    const float lf = std::log2 (std::max (1.0f, q.f));
+                    ArpCand* best = nullptr; float bd = 0.035f;
+                    for (auto& c : arpCand) if (c.used) { const float d = std::abs (std::log2 (c.f) - lf); if (d < bd) { bd = d; best = &c; } }
+                    if (! best) for (auto& c : arpCand) if (! c.used) { c = ArpCand(); c.used = true; best = &c; break; }
+                    if (! best) continue;
+                    best->f = best->present > 0 ? std::exp2 (std::log2 (best->f) + 0.25f * (lf - std::log2 (best->f))) : q.f;   // hauteur lissee
+                    best->a = q.a; best->seen = true;
+                }
+                const int conf = (int) (0.015f * sr), maxAbs = (int) (0.12f * sr);
+                for (auto& c : arpCand)
+                {
+                    if (! c.used) continue;
+                    if (c.seen) { c.present += n; c.absent = 0; } else { c.absent += n; if (c.absent > maxAbs) c.used = false; }
+                }
+                // candidats confirmes, du plus fort au plus faible, sans les harmoniques
+                ArpCand* order[8]; int no = 0;
+                for (auto& c : arpCand) if (c.used && c.present >= conf) order[no++] = &c;
+                std::sort (order, order + no, [] (const ArpCand* x, const ArpCand* y) { return x->a > y->a; });
+                nArpSet = 0;
+                for (int k = 0; k < no && nArpSet < 6; ++k)
+                {
+                    bool harm = false;
+                    for (int j = 0; j < nArpSet; ++j)
+                    {
+                        const float r = order[k]->f / arpSet[j], m = std::round (r);
+                        if (m >= 2.0f && m <= 32.0f && std::abs (r / m - 1.0f) < 0.02f + 0.0008f * m) harm = true;
+                    }
+                    if (! harm) arpSet[nArpSet++] = order[k]->f;
+                }
+                std::sort (arpSet, arpSet + nArpSet);
+            }
+            arpSeqLen = pad::arpSequence (p.arpPattern, nArpSet, p.arpOct, arpSeq, 64);
+        }
+        else { nArpSet = 0; arpHadNotes = false; arpSeqLen = 0; for (auto& c : arpCand) c.used = false; }
+        arpBpm = p.arpTempo > 0 ? (float) p.arpTempo : (p.hostBpm > 1.0f ? p.hostBpm : 120.0f);
+        arpSynced = p.arpTempo == 0 && p.hostPlaying;
+        arpSwSec = swSec;
+    }
+    // niveau de la nappe : suit la force du jeu au moment de la capture (comme le synthe joue en direct), compresse
+    float capScale() const
+    {
+        const float lc = 0.75f * (1.0f - std::exp (-3.5f * capLvl));
+        return std::clamp (lc / kCapRef, 0.30f, 1.25f);
+    }
+    void startHold (const octbank::OctaveEngine::Note* nt, int k, float swSec)
+    {
+        dbgCapLvl = capLvl;
+        float amax = 0.0f; for (int j = 0; j < k; ++j) amax = std::max (amax, nt[j].a);
+        float rel[6], pw = 0.0f;
+        for (int j = 0; j < k; ++j) { rel[j] = std::clamp (std::sqrt (nt[j].a / std::max (1.0e-9f, amax)), 0.4f, 1.0f); pw += rel[j] * rel[j]; }
+        const float norm = 1.0f / std::sqrt (std::max (1.0f, pw));
+        const float atk = std::max (0.12f, swSec);
+        const auto& t = pad::padTimbre (curEng);
+        for (int j = 0; j < k; ++j)
+        {
+            heldF[j] = nt[j].f;
+            holdPad.v[(size_t) j].start (nt[j].f, t, capScale() * kPadCal * t.gain * rel[j] * norm * std::pow (std::min (3.0f, (float) k), 0.25f) / 1.05f, atk, -1, 1.0f, 0.0f, 0.0f, sr, false);
+        }
+        for (int j = k; j < 6; ++j) holdPad.v[(size_t) j].release (0.3f);
+        nHeld = k;
+    }
+    void startDrone (const octbank::OctaveEngine::Note* nt, int, float swSec)
+    {
+        const float f0 = nt[0].f;                                               // la note la plus grave
+        droneF = f0;
+        const float atk = std::max (0.6f, swSec);
+        const float cs = capScale();
+        dronePad.v[0].start (f0, pad::droneTimbre(), 0.26f * cs, atk, -1, 1.5f, 0.0f, 0.0f, sr, false);
+        if (f0 * 0.5f >= 38.0f) dronePad.v[1].start (f0 * 0.5f, pad::droneTimbre(), 0.22f * cs, atk * 1.3f, -1, 1.5f, 0.0f, 0.0f, sr, false);
+        else                     dronePad.v[1].start (f0 * 2.0f, pad::droneTimbre(), 0.12f * cs, atk * 1.3f, -1, 1.5f, 0.0f, 0.0f, sr, false);
+    }
+    void padSample (const Params& p, int i, float& pl, float& pr)
+    {
+        holdAud += 0.0008f * ((p.arpOn ? 0.0f : 1.0f) - holdAud);
+        if (holdPad.active()) { float a = 0.0f, b = 0.0f; holdPad.render (a, b); pl += a * holdAud; pr += b * holdAud; }
+        if (dronePad.active()) dronePad.render (pl, pr);
+        if (p.arpOn)
+        {
+            const double beatInc = (double) arpBpm / (60.0 * (double) sr);
+            const double stepB = (double) pad::ArpSpec::rateBeats (p.arpRate);
+            double pos;
+            if (arpSynced) pos = p.hostPpq + (double) i * beatInc;
+            else { pos = arpFree; arpFree += beatInc; }
+            // swing : un pas sur deux retarde (0 = droit, 100 % = la 2e note d'une paire a 75 % de la paire)
+            const double sw = 0.5 * (double) std::clamp (p.arpSwing, 0.0f, 1.0f);
+            const double pairLen = 2.0 * stepB;
+            const double pair = std::floor (pos / pairLen), r = pos - pair * pairLen;
+            long step = (long) pair * 2 + (r >= stepB * (1.0 + sw) ? 1 : 0);
+            // la guitare joue-t-elle ? (hysteresis : demarre au-dessus de -50 dB, s'arrete 60 ms sous -58 dB)
+            if (holdState == 3) arpPlay = true;
+            else if (lvl > 0.0030f) { arpPlay = true; arpQuiet = 0; }
+            else if (lvl < 0.0012f) { if (++arpQuiet > (int) (0.06f * sr)) arpPlay = false; }
+            else arpQuiet = 0;
+            const bool have = nArpSet > 0 && arpSeqLen > 0 && arpPlay;
+            ++arpClock;
+            if (! have) arpHadNotes = false;
+            else
+            {
+                bool trig = false;
+                if (! arpHadNotes)
+                {
+                    trig = true; arpHadNotes = true; arpSeqPos = 0;
+                    if (! arpSynced) { arpFree = beatInc; step = 0; }
+                }
+                else if (step != arpLast) trig = true;
+                const float stepSec = (float) (stepB * 60.0 / (double) arpBpm);
+                if (trig && arpClock - arpLastTrig < (long) (0.3f * stepSec * sr)) trig = false;   // jamais deux notes trop rapprochees
+                if (trig)
+                {
+                    const float swingK = (float) ((step & 1) == 0 ? 1.0 + sw : 1.0 - sw);         // pas long / pas court du swing
+                    arpFire (p, stepSec, swingK); arpLastTrig = arpClock;
+                }
+            }
+            arpLast = step;
+        }
+        if (arpSyn.active()) arpSyn.render (pl, pr);
+    }
+    void arpVoice (const Params& p, float f, float lev, float stepSec, float durSteps, bool accent)
+    {
+        while (f > 2400.0f) f *= 0.5f;
+        while (f < 30.0f) f *= 2.0f;
+        const int eng = curEng;
+        pad::Timbre t = pad::padTimbre (eng);
+        t.uni = std::min (t.uni, 3); t.detCents *= 0.6f; t.cut *= 0.55f;
+        static const float fAmtE[6] = { 1.6f, 3.2f, 2.2f, 1.2f, 2.2f, 1.8f };
+        const float atk = std::clamp (arpSwSec > 0.0f ? arpSwSec : 0.0015f, 0.0015f, 0.6f * stepSec);
+        const long gate = (long) (std::clamp (p.arpGate, 0.05f, 1.0f) * durSteps * stepSec * sr);
+        const float rel = std::clamp (0.30f * stepSec, 0.03f, 0.8f);
+        const float acc = accent ? 1.45f : 1.0f;                                  // accent : plus fort, filtre plus ouvert
+        arpSyn.v[(size_t) arpVoiceRR].start (f, t, std::min (1.2f, lev * t.gain * acc), atk, std::max (1L, gate), rel,
+                                             fAmtE[eng] * (accent ? 1.6f : 1.0f), std::clamp (0.35f * stepSec, 0.03f, 0.5f), sr, false);
+        arpVoiceRR = (arpVoiceRR + 1) % (int) arpSyn.v.size();
+    }
+    void arpFire (const Params& p, float stepSec, float swingK)
+    {
+        const float lev = holdState == 3 ? kArpCal * 0.17f : kArpCal * 0.75f * (1.0f - std::exp (-3.5f * lvl));
+        const int pat = std::clamp (p.arpPattern, 0, pad::ArpSpec::numPatterns - 1);
+        if (pat == 5)                                                             // CHORD : tout l'accord a chaque pas
+        {
+            const float g = 1.0f / std::sqrt ((float) std::max (1, nArpSet));
+            for (int k = 0; k < nArpSet; ++k) arpVoice (p, arpSet[k], lev * g * 1.3f, stepSec, swingK, false);
+            ++arpSeqPos; return;
+        }
+        if (pat == 6)                                                             // STEPS : pas programmes
+        {
+            const int len = std::clamp (p.arpLength, 1, pad::kArpSteps);
+            const int idx = arpSeqPos % len;
+            ++arpSeqPos; arpPlayStep = idx;
+            const auto st = pad::ArpStep::unpack (p.arpSteps[idx]);
+            if (st.kind != pad::ArpStep::note) return;                            // silence, ou liaison deja jouee par la note d'avant
+            int ties = 0;                                                         // liaisons qui suivent : la note dure d'autant de pas
+            while (ties < len - 1 && pad::ArpStep::unpack (p.arpSteps[(idx + 1 + ties) % len]).kind == pad::ArpStep::tie) ++ties;
+            const float dur = (float) ties + swingK;
+            const float octK = std::exp2 ((float) st.oct);
+            if (p.arpStepInterval)
+                arpVoice (p, arpSet[0] * std::exp2 ((float) st.semi / 12.0f) * octK, lev, stepSec, dur, st.acc);
+            else if (st.deg == 7)
+            {
+                const float g = 1.0f / std::sqrt ((float) std::max (1, nArpSet));
+                for (int k = 0; k < nArpSet; ++k) arpVoice (p, arpSet[k] * octK, lev * g * 1.3f, stepSec, dur, st.acc);
+            }
+            else
+            {
+                // degre plus haut que le nombre de notes jouees : on repart de la plus grave, une octave au-dessus
+                const int d = st.deg - 1;
+                arpVoice (p, arpSet[d % nArpSet] * (float) (1 << std::min (2, d / nArpSet)) * octK, lev, stepSec, dur, st.acc);
+            }
+            return;
+        }
+        int idx;
+        if (pat == 4)
+        {
+            arpRng = arpRng * 1664525u + 1013904223u;
+            idx = (int) ((arpRng >> 8) % (std::uint32_t) arpSeqLen);
+            if (arpSeqLen > 1 && idx == arpPrev) idx = (idx + 1) % arpSeqLen;
+        }
+        else idx = arpSeq[arpSeqPos % arpSeqLen];
+        ++arpSeqPos; arpPrev = idx;
+        arpVoice (p, arpSet[idx % nArpSet] * (float) (1 << std::min (2, idx / nArpSet)), lev, stepSec, swingK, false);
+    }
+public:
+    std::atomic<int> arpPlayStep { -1 };                                          // pas en cours (motif STEPS), pour l'editeur
+private:
+
+    pad::PadGroup<6> holdPad; pad::PadGroup<2> dronePad; pad::PadGroup<8> arpSyn; pad::Bloom bloom;
+    int holdState = 0, droneState = 0, capTarget = 0, capLeft = 0, nHeld = 0; long bankRunN = 0; bool holdWas = false, droneWas = false;
+    float heldF[6] {}, droneF = 0.0f, swPh = 1.0f, swInc = 0.0f, liveDuck = 0.0f, duckT = 0.0f, duckC = 0.001f, holdAud = 1.0f, bloomX = 0.0f;
+    struct ArpCand { float f = 0.0f, a = 0.0f; int present = 0, absent = 0; bool used = false, seen = false; };
+    std::array<ArpCand, 8> arpCand {};
+    float arpSet[6] {}; int arpAge[6] {}; bool arpPlay = false; int arpQuiet = 0; long arpLastTrig = -1000000; int nArpSet = 0, arpSeq[64] {}, arpSeqLen = 0, arpSeqPos = 0, arpPrev = -1, arpVoiceRR = 0;
+    long arpLast = -1, arpClock = 0; double arpFree = 0.0; bool arpHadNotes = false, arpSynced = false; float arpBpm = 120.0f, arpSwSec = 0.0f; std::uint32_t arpRng = 1u;
+
     // ------------------------------------------------------------------ moteurs : enveloppes
     struct EngineSpec { float attack, release, filterDecay; };
     static const EngineSpec& spec (int e)
@@ -1420,6 +1733,7 @@ public: octbank::OctaveEngine octBank; std::vector<float> octBuf; std::array<std
     void clearVerb()
     {
         for (auto& b : verbBuf) std::fill (b.begin(), b.end(), 0.0f);
+        bloom.clear();
         for (auto& c : ap) for (auto& a : c) std::fill (a.b.begin(), a.b.end(), 0.0f);
         vHp[0].reset(); vHp[1].reset(); vLp[0].reset(); vLp[1].reset();
     }

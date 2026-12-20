@@ -57,7 +57,7 @@ public:
         stages = bankConfig().stages;
         rs (upr, 1.0f); rs (upi); rs (wr, 1.0f); rs (wi); rs (qr, 1.0f); rs (qi);
         rs (amp); rs (slow); rs (gate); rs (env, 1.0f); rs (retrig);
-        rs (spr, 1.0f); rs (spi); rs (avr, 1.0f); rs (avi); rs (fundT); rs (fundG); rs (nHarm); rs (fundNew); rs (fundCnt);
+        rs (spr, 1.0f); rs (spi); rs (avr, 1.0f); rs (avi); rs (fundT); rs (fundG); rs (nHarm); rs (fundNew); rs (fundCnt); rs (swPh, 1.0f);
         rs (vU1); rs (vU2); rs (vD1); rs (vD2); rs (wUp1); rs (wUp2); rs (onsetHold); rs (nfl, 1.0e-6f);
 
         for (int k = 0; k < N; ++k)
@@ -95,7 +95,7 @@ public:
             y1r[i] = y1i[i] = y2r[i] = y2i[i] = y3r[i] = y3i[i] = 0.0f;
             upr[i] = 1.0f; upi[i] = 0.0f; wr[i] = 1.0f; wi[i] = 0.0f; qr[i] = 1.0f; qi[i] = 0.0f;
             amp[i] = slow[i] = gate[i] = 0.0f; env[i] = 1.0f; retrig[i] = 0.0f; onsetHold[i] = 0.0f; nfl[i] = 1.0e-6f;
-            spr[i] = 1.0f; spi[i] = 0.0f; avr[i] = 1.0f; avi[i] = 0.0f; fundT[i] = fundG[i] = 0.0f; fundCnt[i] = 0.0f;
+            spr[i] = 1.0f; spi[i] = 0.0f; avr[i] = 1.0f; avi[i] = 0.0f; fundT[i] = fundG[i] = 0.0f; fundCnt[i] = 0.0f; swPh[i] = 1.0f;
         }
     }
 
@@ -245,7 +245,10 @@ public:
                         saw += pi2 * lz / (float) h;
                         const float t = pr2 * spr[i] - pi2 * spi[i]; pi2 = pr2 * spi[i] + pi2 * spr[i]; pr2 = t;
                     }
-                    sP2 += fundG[i] * saw * owned[i];
+                    // SWELL : chaque note qui arrive monte en douceur (cosinus sureleve)
+                    float sw = 1.0f;
+                    if (swellInc > 0.0f) { swPh[i] = std::min (1.0f, swPh[i] + swellInc); sw = 0.5f - 0.5f * std::cos (juce_pi_f * swPh[i]); }
+                    sP2 += fundG[i] * sw * saw * owned[i];
                 }
 
                 const float e = env[i];
@@ -277,6 +280,8 @@ public:
         const size_t i = (size_t) k;
         return fundCnt[i] > 0.0f || (k > 0 && fundCnt[i - 1] > 0.0f) || (k < N - 1 && fundCnt[i + 1] > 0.0f);
     }
+    float fundCount (int k) const { return fundCnt[(size_t) k]; }
+    void setSwell (float sec) { swellInc = sec > 0.0005f ? 1.0f / (sec * fs) : 0.0f; }
     float centreOf (int k) const { return centres[(size_t) k]; }
     bool ownedBand (int k) const { return owned[(size_t) k] > 0.5f; }
     int nearest (float f) const
@@ -298,6 +303,15 @@ public:
             {
                 // une note qui passe a la bande voisine (bend, slide) garde son anciennete : pas de nouveau delai
                 const float prev = std::max (fundCnt[i], std::max (k > 0 ? fundCnt[i - 1] : 0.0f, k < N - 1 ? fundCnt[i + 1] : 0.0f));
+                if (fundCnt[i] <= 0.0f)
+                {
+                    // nouvelle note : la montee (SWELL) repart de zero ; note qui glisse a la bande voisine : elle continue
+                    float ph = 0.0f;
+                    if (k > 0 && fundCnt[i - 1] > 0.0f) ph = std::max (ph, swPh[i - 1]);
+                    if (k < N - 1 && fundCnt[i + 1] > 0.0f) ph = std::max (ph, swPh[i + 1]);
+                    swPh[i] = ph;
+                }
+                else if (swPh[i] > 0.5f && growthOf (k) > 2.2f) swPh[i] = 0.0f;     // meme note rejouee (nouveau coup de mediator)
                 fundCnt[i] = std::min (8.0f, (fundCnt[i] > 0.0f ? fundCnt[i] : prev) + 1.0f);
                 fundT[i] = fundCnt[i] >= 2.0f ? fundNew[i] : 0.0f;
             }
@@ -320,7 +334,8 @@ private:
     std::vector<float> pr, pi, cg, y1r, y1i, y2r, y2i, y3r, y3i, upr, upi, wr, wi, qr, qi;
     int stages = 2;
     std::vector<float> amp, slow, gate, env, retrig, vU1, vU2, vD1, vD2, wUp1, wUp2, onsetHold, nfl;
-    std::vector<float> spr, spi, avr, avi, fundT, fundG, nHarm, fundNew, fundCnt;
+    std::vector<float> spr, spi, avr, avi, fundT, fundG, nHarm, fundNew, fundCnt, swPh;
+    float swellInc = 0.0f;
     float avC = 0.01f, fundUp = 0.01f, fundDown = 0.01f;
     float nfFall = 0.001f, nfRise = 1.0f;
     float gateUp = 0.01f, gateDown = 0.01f, slowCoef = 0.001f, duckStep = 0.01f;
@@ -477,8 +492,136 @@ public:
         }
     }
     bool polyOn = false;
+    void setSwell (float sec) { low.bank.setSwell (sec); high.bank.setSwell (sec); }
+
+    // notes qui sonnent (fondamentales confirmees), triees du grave vers l'aigu : frequence (Hz) et energie
+    struct Note { float f, a; };
+    int numNotes() const { return (int) snap.size(); }
+    const Note& note (int i) const { return snap[(size_t) i]; }
+    float maxNoteA() const { float m = 0.0f; for (auto& n : snap) m = std::max (m, n.a); return m; }
+
+    // capture d'un accord (HOLD / DRONE / arpege tenu) : moyenne de la hauteur de chaque note sur plusieurs trames
+    // d'analyse (1,3 ms chacune) ; une note n'est gardee que si elle est presente dans la majorite des trames
+    void captureBegin() { cap.clear(); capFrames = 0; capturing = true; }
+    int captureFrames() const { return capFrames; }
+    int captureEnd (Note* out, int maxN)
+    {
+        capturing = false;
+        int n = 0;
+        if (capFrames <= 0) return 0;
+        // une meme note mesuree tantot dans une bande, tantot dans la voisine : les candidats a moins de 40 cents
+        // les uns des autres sont reunis
+        std::vector<Cand> c = cap;
+        std::sort (c.begin(), c.end(), [] (const Cand& x, const Cand& y) { return x.sumLog / (float) x.cnt < y.sumLog / (float) y.cnt; });
+        std::vector<Cand> merged;
+        for (auto& k : c)
+        {
+            if (! merged.empty())
+            {
+                auto& b = merged.back();
+                if (std::abs (k.sumLog / (float) k.cnt - b.sumLog / (float) b.cnt) < 0.035f) { b.sumLog += k.sumLog; b.sumA += k.sumA; b.cnt += k.cnt; continue; }
+            }
+            merged.push_back (k);
+        }
+        c = merged;
+        for (auto& k : c) k.cnt = std::max (1, k.cnt);
+        std::sort (c.begin(), c.end(), [] (const Cand& x, const Cand& y) { return x.sumA / (float) x.cnt > y.sumA / (float) y.cnt; });
+        const float topA = c.empty() ? 0.0f : c.front().sumA / (float) std::max (1, c.front().cnt);
+        // candidats assez presents (40 % des trames) et assez forts (-20 dB sous la note la plus forte)
+        std::vector<Note> cand, weak;
+        for (auto& k : c)
+        {
+            const float a = k.sumA / (float) k.cnt, f = std::exp2 (k.sumLog / (float) k.cnt);
+            if ((float) k.cnt >= 0.20f * (float) capFrames && a >= 0.05f * topA && f >= 38.0f) weak.push_back ({ f, a });
+            if ((float) k.cnt < 0.40f * (float) capFrames) continue;
+            if (a < 0.10f * topA) continue;
+            cand.push_back ({ f, a });
+        }
+        // fondamentale faible d'une corde grave (quinte d'un power chord) : son 2e ou 3e harmonique passe pour une
+        // note ; si la fondamentale a ete vue assez souvent, c'est elle la note
+        for (auto& q : cand)
+            for (auto& lo : weak)
+            {
+                const float r = q.f / lo.f, m = std::round (r);
+                if (m >= 2.0f && m <= 3.0f && std::abs (r / m - 1.0f) < 0.02f) { q.f /= m; break; }   // hauteur prise sur l'harmonique (plus juste)
+                if (m >= 4.0f && m <= 8.0f && std::abs (r / m - 1.0f) < 0.02f + 0.0008f * m && lo.a > 0.05f * q.a) { q.a = -1.0f; break; }   // 4e a 8e harmonique : pas une note
+            }
+        cand.erase (std::remove_if (cand.begin(), cand.end(), [] (const Note& x) { return x.a < 0.0f; }), cand.end());
+        // doublons (meme note retrouvee par deux chemins) : on garde le plus fort
+        std::sort (cand.begin(), cand.end(), [] (const Note& x, const Note& y) { return x.a > y.a; });
+        {
+            std::vector<Note> u;
+            for (auto& q : cand)
+            {
+                bool dup = false;
+                for (auto& v : u) if (std::abs (std::log2 (q.f / v.f)) < 0.03f) dup = true;
+                if (! dup) u.push_back (q);
+            }
+            cand = u;
+        }
+#ifdef CAP_DEBUG
+        for (auto& k : c) std::printf ("   cand %.1f Hz cnt %d/%d a %.4f\n", std::exp2 (k.sumLog / (float) k.cnt), k.cnt, capFrames, k.sumA / (float) k.cnt);
+#endif
+        // du grave vers l'aigu : un harmonique (x2 a x32, inharmonicite comprise) d'une note plus grave deja retenue
+        // n'est pas une note (classement hesitant pendant la capture : 3e harmonique d'une corde pris pour une note)
+        std::sort (cand.begin(), cand.end(), [] (const Note& x, const Note& y) { return x.f < y.f; });
+        std::vector<Note> kept;
+        for (auto& q : cand)
+        {
+            bool harm = false;
+            for (auto& lo : kept)
+            {
+                const float r = q.f / lo.f, m = std::round (r);
+                if (m >= 2.0f && m <= 32.0f && std::abs (r / m - 1.0f) < 0.02f + 0.0008f * m && lo.a > 0.05f * q.a) harm = true;
+            }
+            if (! harm) kept.push_back (q);
+        }
+        // six notes au plus (une par corde) : les plus fortes
+        std::sort (kept.begin(), kept.end(), [] (const Note& x, const Note& y) { return x.a > y.a; });
+        for (auto& q : kept) { if (n >= maxN) break; out[n++] = q; }
+        std::sort (out, out + n, [] (const Note& x, const Note& y) { return x.f < y.f; });
+        return n;
+    }
 
 private:
+    struct Cand { float lastLog, sumLog, sumA; int cnt; };
+    std::vector<Cand> cap; int capFrames = 0; bool capturing = false;
+    std::vector<Note> snap;
+    void updateSnapshot()
+    {
+        snap.clear();
+        DecimatedBank* bk[2] = { &low, &high };
+        for (int p : roots)
+        {
+            const auto& q = pk[(size_t) p];
+            if (q.f < 25.0f || q.f > 1400.0f) continue;                  // hors de la tessiture d'une guitare (ou mesure pas encore etablie)
+            if (bk[q.bank]->bank.fundCount (q.k) < 2.0f) continue;
+            // hauteur affinee par les harmoniques de la note (bandes plus etroites en proportion : mesure plus stable
+            // quand la fondamentale partage sa bande avec une autre corde)
+            float num = q.a * q.f, den = q.a;
+            for (size_t j = 0; j < pk.size(); ++j)
+            {
+                const auto& h = pk[j];
+                if (h.root != p || (int) j == p) continue;
+                const float m = std::round (h.f / q.f);
+                if (m < 2.0f || m > 8.0f || std::abs (h.f / (m * q.f) - 1.0f) > 0.015f) continue;
+                num += h.a * h.f / m; den += h.a;
+            }
+            snap.push_back ({ num / den, std::sqrt (en[(size_t) p]) });
+        }
+        std::sort (snap.begin(), snap.end(), [] (const Note& x, const Note& y) { return x.f < y.f; });
+        if (! capturing || snap.empty()) { if (capturing) ++capFrames; return; }
+        ++capFrames;
+        for (auto& nn : snap)
+        {
+            const float lf = std::log2 (std::max (1.0f, nn.f));
+            Cand* best = nullptr; float bd = 0.035f;                    // ~40 cents : meme note (vibrato, bend leger)
+            for (auto& k : cap) { const float d = std::abs (k.lastLog - lf); if (d < bd) { bd = d; best = &k; } }
+            if (best) { best->lastLog = lf; best->sumLog += lf; best->sumA += nn.a; ++best->cnt; }
+            else if (cap.size() < 16) cap.push_back ({ lf, lf, nn.a, 1 });
+        }
+    }
+
     // moteur POLY : parmi les pics du spectre (toutes cordes confondues), un pic est l'harmonique d'un pic plus grave
     // si son rapport de frequence est entier (2 a 16, a 2,5 % pres, inharmonicite des cordes comprise) et que ce pic
     // plus grave n'est pas negligeable ; sinon c'est la fondamentale d'une note. Chaque note recoit l'energie de
@@ -533,11 +676,13 @@ private:
         for (int b = 0; b < 2; ++b) bk[b]->bank.beginFund();
         for (int p : roots) bk[pk[(size_t) p].bank]->bank.markFund (pk[(size_t) p].k, std::sqrt (en[(size_t) p]));
         for (int b = 0; b < 2; ++b) bk[b]->bank.endFund();
+        updateSnapshot();
     }
     void clearFund()
     {
         DecimatedBank* bk[2] = { &low, &high };
         for (int b = 0; b < 2; ++b) { auto& B = bk[b]->bank; B.beginFund(); B.endFund(); }
+        snap.clear();
     }
     std::vector<Pk> pk; std::vector<float> en; std::vector<int> roots; bool polyWas = false;
     DecimatedBank low, high;

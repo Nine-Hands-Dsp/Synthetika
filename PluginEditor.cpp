@@ -18,7 +18,11 @@ namespace
         { "synthMix", "synthMix", -1 }, { "gain", "distGain", -1 }, { "modDepth", "modDepth", -1 }, { "modMix", "modMix", -1 },
         { "ringFreq", "ringFreq", 3 }, { "ringMix", "ringMix", 3 }, { "crush", "crush", 4 }, { "bits", "bits", 4 },
         { "verbTime", "verbTime", 5 }, { "verbMix", "verbMix", 5 }, { "input", "input", -1 }, { "mix", "mix", -1 }, { "output", "output", -1 },
-        { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 }, { "gate", "gate", -1 } };
+        { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 }, { "gate", "gate", -1 }, { "swell", "swell", -1 } };
+
+    // 1.9.0 : six ecrans du cadre SYNTH ENGINE (rangee x 2 + colonne) et interrupteurs HOLD / DRONE / ARP
+    const char* const dispIds[6] = { "int1", "int2", "arpPattern", "arpOct", "arpRate", "arpTempo" };
+    const char* const padSwIds[3] = { "padHold", "padDrone", "arpOn" };
 
     // RING MOD : interrupteur TRACK (meme piece que PRE / POST), sous FREQ : la porteuse suit la note jouee
     namespace trk { constexpr float labelY = 400.0f, swY = 430.0f; }   // sous FREQ, dont il change le sens
@@ -49,7 +53,9 @@ namespace
     // identifiants suivis pour la ligne d'etat et les redessins
     const char* const watchIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                      "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack" };
+                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack",
+                                     "swell", "padHold", "padDrone", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
+                                     "arpGate", "arpSwing", "arpLength", "arpStepMode" };
     constexpr int numWatch = (int) (sizeof (watchIds) / sizeof (watchIds[0]));
 
     Rectangle<float> centred (Point<float> c, float w, float h) { return { c.x - w * 0.5f, c.y - h * 0.5f, w, h }; }
@@ -93,7 +99,7 @@ void DrumSelector::paint (Graphics& g)
     g.restoreState();
     g.setColour (Colours::white.withAlpha (0.55f));
     g.setFont (Font (FontOptions (face).withHeight (11.0f * unit)));
-    g.drawText ("SCROLL  \xc2\xb7  CLICK TO CHOOSE", Rectangle<float> (w + 60 * unit, 16 * unit).withCentre ({ box.getCentreX(), box.getBottom() + 16.0f * unit }), Justification::centred);
+    g.drawText (String (CharPointer_UTF8 ("SCROLL  \xc2\xb7  CLICK TO CHOOSE")), Rectangle<float> (w + 60 * unit, 16 * unit).withCentre ({ box.getCentreX(), box.getBottom() + 16.0f * unit }), Justification::centred);
 }
 
 void DrumSelector::mouseWheelMove (const MouseEvent&, const MouseWheelDetails& wd)
@@ -131,6 +137,236 @@ bool DrumSelector::keyPressed (const KeyPress& k)
     return false;
 }
 void DrumSelector::choose() { if (onChoose) onChoose (sel); if (onClose) onClose(); }
+
+//==============================================================================
+// EDITEUR DE PAS DE L'ARPEGE (unites du plugin : repere 1175 x 900)
+//==============================================================================
+namespace ase
+{
+    constexpr float gridX = 238.0f, colW = 48.0f, valY = 352.0f, valH = 92.0f, octY = 458.0f, accY = 494.0f, kindY = 530.0f, cellH = 26.0f;
+    constexpr float ctlY = 262.0f;
+    const Rectangle<float> modeChord { 214.0f, 250.0f, 104.0f, 26.0f }, modeIv { 322.0f, 250.0f, 92.0f, 26.0f };
+    const Rectangle<float> lenDn { 488.0f, 250.0f, 24.0f, 26.0f }, lenBox { 514.0f, 250.0f, 54.0f, 26.0f }, lenUp { 570.0f, 250.0f, 24.0f, 26.0f };
+    const Rectangle<float> gate { 666.0f, 256.0f, 100.0f, 14.0f }, swing { 876.0f, 256.0f, 100.0f, 14.0f };
+    const Rectangle<float> closeB { 1000.0f, 214.0f, 26.0f, 26.0f };
+    const Colour bgc (0xff121016), line (0xff3a3542), dim (0xff6d6878), amb (0xffffb040), cream (0xffece6d8);
+}
+
+ArpStepEditor::ArpStepEditor (SynthetikaProcessor& p, Typeface::Ptr b, Typeface::Ptr m) : proc (p), bold (b), med (m)
+{
+    setWantsKeyboardFocus (true);
+}
+
+Rectangle<float> ArpStepEditor::col (int k, float y, float h) const { return { ase::gridX + (float) k * ase::colW + 3.0f, y, ase::colW - 6.0f, h }; }
+
+void ArpStepEditor::paint (Graphics& g)
+{
+    using namespace ase;
+    g.fillAll (Colours::black.withAlpha (0.55f));
+    g.addTransform (AffineTransform::scale (unit));
+    const auto pnl = panel();
+    g.setColour (bgc); g.fillRoundedRectangle (pnl, 10.0f);
+    g.setColour (line); g.drawRoundedRectangle (pnl.reduced (0.5f), 10.0f, 1.2f);
+    auto font = [&] (bool b, float h) { return Font (FontOptions (b ? bold : med).withPointHeight (h)); };
+    auto text = [&] (const String& t, Rectangle<float> r, Colour c, bool b, float h, Justification j = Justification::centred)
+    { g.setColour (c); g.setFont (font (b, h)); g.drawText (t, r, j, false); };
+
+    text ("ARP STEPS", { 160.0f, 214.0f, 200.0f, 26.0f }, cream, true, 17.0f, Justification::centredLeft);
+    // croix de fermeture
+    {
+        const auto c = closeB.getCentre();
+        Path x; x.startNewSubPath (c.x - 6, c.y - 6); x.lineTo (c.x + 6, c.y + 6); x.startNewSubPath (c.x + 6, c.y - 6); x.lineTo (c.x - 6, c.y + 6);
+        g.setColour (cream.withAlpha (0.8f)); g.strokePath (x, PathStrokeType (1.8f));
+    }
+    const bool iv = proc.plain ("arpStepMode") > 0.5f;
+    const int len = jlimit (1, 16, roundToInt (proc.plain ("arpLength")) + 1);
+    // mode : notes de l'accord / intervalles
+    text ("MODE", { 160.0f, 250.0f, 50.0f, 26.0f }, dim, true, 11.5f, Justification::centredLeft);
+    for (int k = 0; k < 2; ++k)
+    {
+        const auto r = k == 0 ? modeChord : modeIv;
+        const bool on = (k == 1) == iv;
+        g.setColour (on ? amb : Colour (0xff1d1a22)); g.fillRoundedRectangle (r, 4.0f);
+        g.setColour (on ? amb : line); g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
+        text (k == 0 ? "CHORD NOTES" : "INTERVALS", r, on ? Colour (0xff1c1a20) : cream.withAlpha (0.75f), true, 11.0f);
+    }
+    // longueur
+    text ("STEPS", { 436.0f, 250.0f, 50.0f, 26.0f }, dim, true, 11.5f, Justification::centredLeft);
+    for (int k = 0; k < 2; ++k)
+    {
+        const auto r = k == 0 ? lenDn : lenUp; const auto c = r.getCentre();
+        g.setColour (Colour (0xffe2ded6)); g.fillRoundedRectangle (r.reduced (2.0f), 3.0f);
+        Path t; const float sgn = k == 0 ? -1.0f : 1.0f; t.addTriangle (c.x + sgn * 4.5f, c.y, c.x - sgn * 4.5f, c.y - 5.0f, c.x - sgn * 4.5f, c.y + 5.0f);
+        g.setColour (Colour (0xff1e1c22)); g.fillPath (t);
+    }
+    g.setColour (Colours::black); g.fillRoundedRectangle (lenBox, 3.0f);
+    text (String (len), lenBox, amb, false, 14.0f);
+    // gate et swing : glissieres
+    auto slider = [&] (const char* id, const String& label, Rectangle<float> r, float lo, float hi)
+    {
+        const float v = (proc.plain (id) - lo) / (hi - lo);
+        text (label, { r.getX() - 58.0f, r.getY() - 6.0f, 54.0f, 26.0f }, dim, true, 11.5f, Justification::centredRight);
+        g.setColour (Colour (0xff050407)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (amb.withAlpha (0.85f)); g.fillRoundedRectangle (r.withWidth (jmax (r.getHeight(), r.getWidth() * v)), r.getHeight() * 0.5f);
+        text (String (roundToInt (proc.plain (id))) + "%", { r.getRight() + 2.0f, r.getY() - 6.0f, 40.0f, 26.0f }, cream, false, 11.0f, Justification::centredLeft);
+    };
+    slider ("arpGate", "GATE", gate, 5.0f, 100.0f);
+    slider ("arpSwing", "SWING", swing, 0.0f, 100.0f);
+    // libelles des rangees
+    text (iv ? "INTERVAL" : "NOTE", { 152.0f, valY, 80.0f, valH }, dim, true, 11.5f, Justification::centredLeft);
+    text ("OCTAVE", { 152.0f, octY, 80.0f, cellH }, dim, true, 11.5f, Justification::centredLeft);
+    text ("ACCENT", { 152.0f, accY, 80.0f, cellH }, dim, true, 11.5f, Justification::centredLeft);
+    text ("PLAY", { 152.0f, kindY, 80.0f, cellH }, dim, true, 11.5f, Justification::centredLeft);
+    const int play = proc.arpPlayingStep();
+    const bool steps = roundToInt (proc.plain ("arpPattern")) == 6 && proc.plain ("arpOn") > 0.5f;
+    for (int k = 0; k < 16; ++k)
+    {
+        const auto st = step (k);
+        const float a = k < len ? 1.0f : 0.3f;
+        const bool here = steps && k == play;
+        // numero du pas (allume quand il joue)
+        text (String (k + 1), col (k, 322.0f, 18.0f), (here ? amb : cream.withAlpha (0.55f)).withAlpha (a * (here ? 1.0f : 0.55f)), true, 11.0f);
+        if (k % 4 == 0) { g.setColour (line.withAlpha (0.8f)); g.fillRect (Rectangle<float> (col (k, 344.0f, 2.0f).getX() - 3.0f, 344.0f, ase::colW * 4.0f - 2.0f, 1.2f)); }
+        // valeur : barre verticale (hauteur = degre ou intervalle)
+        const auto vr = col (k, valY, valH);
+        g.setColour (Colour (0xff050407).withAlpha (a)); g.fillRoundedRectangle (vr, 4.0f);
+        if (st.kind == synthetika::pad::ArpStep::note)
+        {
+            const float f = iv ? (float) (st.semi + 12) / 36.0f : (float) (st.deg - 1) / 6.0f;
+            const auto bar = vr.reduced (3.0f).withTrimmedTop ((vr.getHeight() - 6.0f) * (1.0f - (0.12f + 0.88f * f)));
+            g.setColour ((st.acc ? amb : amb.withAlpha (0.55f)).withAlpha (a * (st.acc ? 1.0f : 0.6f))); g.fillRoundedRectangle (bar, 3.0f);
+            const String v = iv ? ((st.semi > 0 ? "+" : "") + String (st.semi)) : (st.deg == 7 ? String ("ALL") : String (st.deg));
+            text (v, vr.withHeight (22.0f), cream.withAlpha (a), true, 12.0f);
+        }
+        else text (st.kind == synthetika::pad::ArpStep::rest ? "-" : "~", vr, dim.withAlpha (a), true, 16.0f);
+        // octave
+        const auto orr = col (k, octY, cellH);
+        g.setColour (Colour (0xff050407).withAlpha (a)); g.fillRoundedRectangle (orr, 3.0f);
+        text (st.oct == 0 ? String ("0") : ((st.oct > 0 ? "+" : "") + String (st.oct)), orr, (st.oct == 0 ? cream.withAlpha (0.6f) : amb).withAlpha (a), false, 12.0f);
+        // accent
+        const auto ar = col (k, accY, cellH);
+        g.setColour ((st.acc ? amb : Colour (0xff050407)).withAlpha (a)); g.fillRoundedRectangle (ar, 3.0f);
+        text ("ACC", ar, (st.acc ? Colour (0xff1c1a20) : dim).withAlpha (a), true, 10.0f);
+        // note / silence / liaison
+        const auto kr = col (k, kindY, cellH);
+        const bool isNote = st.kind == synthetika::pad::ArpStep::note;
+        g.setColour ((isNote ? Colour (0xff2a2632) : Colour (0xff050407)).withAlpha (a)); g.fillRoundedRectangle (kr, 3.0f);
+        text (isNote ? "NOTE" : (st.kind == synthetika::pad::ArpStep::rest ? "REST" : "TIE"), kr, (isNote ? cream : dim).withAlpha (a), true, 10.0f);
+    }
+    text (String (CharPointer_UTF8 ("DRAG OR SCROLL A STEP TO CHANGE IT  \xc2\xb7  CLICK OCTAVE, ACCENT, PLAY  \xc2\xb7  DOUBLE-CLICK RESETS  \xc2\xb7  ESC CLOSES")),
+          { 150.0f, 568.0f, 875.0f, 20.0f }, dim, false, 10.0f);
+    text (iv ? "INTERVALS : SEMITONES FROM THE LOWEST NOTE PLAYED (OR HELD)" : "CHORD NOTES : 1 = LOWEST NOTE PLAYED (OR HELD), ALL = WHOLE CHORD",
+          { 150.0f, 588.0f, 875.0f, 20.0f }, dim.withAlpha (0.8f), false, 10.0f);
+    if (! steps) text ("SELECT THE STEPS PATTERN AND ARP ON TO HEAR THESE STEPS", { 150.0f, 612.0f, 875.0f, 20.0f }, amb.withAlpha (0.8f), true, 11.0f);
+    drawnPlay = steps ? play : -1;
+}
+
+ArpStepEditor::Hit ArpStepEditor::hitAt (Point<float> u) const
+{
+    using namespace ase;
+    Hit h;
+    if (! panel().contains (u)) { h.z = zOutside; return h; }
+    if (closeB.expanded (4).contains (u)) { h.z = zClose; return h; }
+    if (modeChord.contains (u)) { h.z = zModeChord; return h; }
+    if (modeIv.contains (u)) { h.z = zModeIv; return h; }
+    if (lenDn.contains (u)) { h.z = zLenDn; return h; }
+    if (lenUp.contains (u)) { h.z = zLenUp; return h; }
+    if (gate.expanded (2, 8).contains (u)) { h.z = zGate; return h; }
+    if (swing.expanded (2, 8).contains (u)) { h.z = zSwing; return h; }
+    for (int k = 0; k < 16; ++k)
+    {
+        if (col (k, valY, valH).expanded (3, 0).contains (u)) { h.z = zValue; h.step = k; return h; }
+        if (col (k, octY, cellH).expanded (3, 0).contains (u)) { h.z = zOct; h.step = k; return h; }
+        if (col (k, accY, cellH).expanded (3, 0).contains (u)) { h.z = zAcc; h.step = k; return h; }
+        if (col (k, kindY, cellH).expanded (3, 0).contains (u)) { h.z = zKind; h.step = k; return h; }
+    }
+    return h;
+}
+
+void ArpStepEditor::setParam (const char* id, float plainV)
+{
+    if (auto* p = proc.apvts.getParameter (id))
+    {
+        p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (plainV)); p->endChangeGesture();
+    }
+    repaint();
+}
+
+void ArpStepEditor::changeValue (int k, int d)
+{
+    auto st = step (k);
+    if (proc.plain ("arpStepMode") > 0.5f) st.semi = jlimit (-12, 24, st.semi + d);
+    else st.deg = jlimit (1, 7, st.deg + d);
+    st.kind = synthetika::pad::ArpStep::note;
+    setStep (k, st);
+}
+
+void ArpStepEditor::dragSlider (Zone z, float ux)
+{
+    const auto r = z == zGate ? ase::gate : ase::swing;
+    const float v = jlimit (0.0f, 1.0f, (ux - r.getX()) / r.getWidth());
+    if (z == zGate) setParam ("arpGate", 5.0f + 95.0f * v); else setParam ("arpSwing", 100.0f * v);
+}
+
+void ArpStepEditor::mouseDown (const MouseEvent& e)
+{
+    const auto u = e.position / unit;
+    drag = hitAt (u); dragY0 = u.y; dragAcc = 0;
+    auto st = drag.step >= 0 ? step (drag.step) : synthetika::pad::ArpStep();
+    switch (drag.z)
+    {
+        case zOutside: case zClose: if (onClose) onClose(); return;
+        case zModeChord: setParam ("arpStepMode", 0.0f); break;
+        case zModeIv:    setParam ("arpStepMode", 1.0f); break;
+        case zLenDn:     setParam ("arpLength", (float) jmax (0, roundToInt (proc.plain ("arpLength")) - 1)); break;
+        case zLenUp:     setParam ("arpLength", (float) jmin (15, roundToInt (proc.plain ("arpLength")) + 1)); break;
+        case zGate: case zSwing: dragSlider (drag.z, u.x); break;
+        case zOct:  st.oct = st.oct >= 2 ? -2 : st.oct + 1; setStep (drag.step, st); break;
+        case zAcc:  st.acc = ! st.acc; setStep (drag.step, st); break;
+        case zKind: st.kind = (st.kind + 1) % 3; setStep (drag.step, st); break;
+        default: break;
+    }
+}
+
+void ArpStepEditor::mouseDrag (const MouseEvent& e)
+{
+    const auto u = e.position / unit;
+    if (drag.z == zGate || drag.z == zSwing) { dragSlider (drag.z, u.x); return; }
+    if (drag.z != zValue) return;
+    // glisser vers le haut : valeur plus haute (un cran tous les 8 unites)
+    const int steps = (int) std::floor ((dragY0 - u.y) / 8.0f);
+    if (steps != dragAcc) { changeValue (drag.step, steps - dragAcc); dragAcc = steps; }
+}
+
+void ArpStepEditor::mouseUp (const MouseEvent&) { drag = {}; }
+
+void ArpStepEditor::mouseDoubleClick (const MouseEvent& e)
+{
+    const auto h = hitAt (e.position / unit);
+    if (h.step < 0) return;
+    auto st = step (h.step);
+    if (h.z == zValue) { st.deg = 1; st.semi = 0; st.kind = synthetika::pad::ArpStep::note; }
+    if (h.z == zOct) st.oct = 0;
+    setStep (h.step, st);
+}
+
+void ArpStepEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
+{
+    const auto h = hitAt (e.position / unit);
+    const int d = w.deltaY > 0 ? 1 : (w.deltaY < 0 ? -1 : 0);
+    if (d == 0) return;
+    if (h.z == zValue) changeValue (h.step, d);
+    else if (h.z == zOct) { auto st = step (h.step); st.oct = jlimit (-2, 2, st.oct + d); setStep (h.step, st); }
+    else if (h.z == zGate) setParam ("arpGate", jlimit (5.0f, 100.0f, proc.plain ("arpGate") + 5.0f * (float) d));
+    else if (h.z == zSwing) setParam ("arpSwing", jlimit (0.0f, 100.0f, proc.plain ("arpSwing") + 5.0f * (float) d));
+    else if (h.z == zLenDn || h.z == zLenUp) setParam ("arpLength", (float) jlimit (0, 15, roundToInt (proc.plain ("arpLength")) + d));
+}
+
+bool ArpStepEditor::keyPressed (const KeyPress& k)
+{
+    if (k == KeyPress::escapeKey || k == KeyPress::returnKey) { if (onClose) onClose(); return true; }
+    return false;
+}
 
 //==============================================================================
 // EDITEUR
@@ -277,6 +513,7 @@ void SynthetikaEditor::resized()
 {
     layoutKnobs();
     if (drum != nullptr) drum->setBounds (getLocalBounds());
+    if (arpEd != nullptr) { arpEd->unit = unitScale(); arpEd->setBounds (getLocalBounds()); }
     resizeSettle = 4;
 }
 
@@ -391,6 +628,12 @@ void SynthetikaEditor::buildPrint()
         p.applyTransform (AffineTransform::translation (layout::modC[3], trk::labelY));
         itemFor (Colour (0xff1c1a20), 3).addPath (p);
     }
+    // GATED REVERB : inscription BLOOM au-dessus de son interrupteur (meme place que TRACK dans le Ring Mod)
+    {
+        auto p = textPath ("BLOOM", 14.0f * 1.12f, 0, 0.05f, 0);
+        p.applyTransform (AffineTransform::translation (layout::modC[5], trk::labelY));
+        itemFor (Colour (0xff1c1a20), 5).addPath (p);
+    }
     // NOISE GATE : inscriptions et graduations comme INPUT / MIX / OUTPUT
     {
         const Colour cream (0xffece6d8);
@@ -436,7 +679,7 @@ void SynthetikaEditor::drawPrint (Graphics& g, int mod, float dx)
 void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
 {
     const bool on = proc.plain (onIds[m]) > 0.5f;
-    const auto onC = Point<float> (layout::modC[m] + dx, layout::onY);
+    const auto onC = Point<float> (m == 0 ? layout::synthOnX : layout::modC[m] + dx, layout::onY);
     g.drawImage (on ? swOnOn : swOnOff, centred (onC, layout::onSprW, layout::onSprH));
     g.setColour (onText);
     g.fillPath (onLabel, AffineTransform::translation (onC.x + 7.0f, onC.y));
@@ -452,26 +695,35 @@ void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
             g.setColour (ink);
             g.fillPath (engLabel[i], AffineTransform::translation (c.x + (sel ? 1.0f : 0.0f), c.y + (sel ? 1.2f : 0.0f)));
         }
-        // intervalles (ecrans encastres dans le fond)
-        const bool harm = eng == 4;
-        const int i1 = roundToInt (proc.plain ("int1")) - 24;
-        const int i2 = roundToInt (proc.plain ("int2"));
-        const String v[2] = { (i1 > 0 ? "+" : "") + String (i1), i2 == 0 ? String ("OFF") : ((i2 - 25 > 0 ? "+" : "") + String (i2 - 25)) };
-        g.setFont (Font (FontOptions (medFace).withPointHeight (15.0f)));
-        for (int r = 0; r < 2; ++r)
+        // six ecrans encastres : INTERVAL 1 / 2 (moteur HARMONY), ARP motif / octaves et RATE valeur / tempo (ARP)
+        const bool harm = eng == 4, arp = proc.plain ("arpOn") > 0.5f;
+        g.setFont (Font (FontOptions (medFace).withPointHeight (13.0f)));
+        for (int d = 0; d < 6; ++d)
         {
-            const float y = layout::intRows[r];
-            const auto disp = Rectangle<float> (layout::intX0, y - layout::intH * 0.5f, layout::intX1 - layout::intX0, layout::intH);
-            g.setColour (amber.withAlpha (harm ? 1.0f : 0.32f));
-            g.drawText (v[r], disp, Justification::centred);
-            for (int s = -1; s <= 1; s += 2)
+            const float y = layout::intRows[d / 2], cx = layout::dispC[d % 2];
+            const auto disp = Rectangle<float> (cx - layout::dispW * 0.5f, y - layout::intH * 0.5f, layout::dispW, layout::intH);
+            const bool lit = d < 2 ? harm : arp;
+            g.setColour (amber.withAlpha (lit ? 1.0f : 0.32f));
+            g.drawText (dispText (d), disp, Justification::centred);
+            for (int sgn = -1; sgn <= 1; sgn += 2)
             {
-                const float ax = s < 0 ? layout::intX0 - layout::intArrowDx : layout::intX1 + layout::intArrowDx;
-                Path tri; tri.addTriangle (ax + s * 4.5f, y, ax - s * 4.5f, y - 5.0f, ax - s * 4.5f, y + 5.0f);
-                g.setColour (Colour (0xff1e1c22).withAlpha (harm ? 1.0f : 0.45f));
+                const float ax = cx + (float) sgn * layout::dispArrowDx;
+                Path tri; tri.addTriangle (ax + sgn * 4.5f, y, ax - sgn * 4.5f, y - 5.0f, ax - sgn * 4.5f, y + 5.0f);
+                const bool noArrows = d == 3 && roundToInt (proc.plain ("arpPattern")) == 6;   // STEPS : l'ecran ouvre l'editeur de pas
+                g.setColour (Colour (0xff1e1c22).withAlpha (lit && ! noArrows ? 1.0f : 0.45f));
                 g.fillPath (tri);
             }
         }
+        // HOLD / DRONE / ARP (memes interrupteurs que PRE / POST)
+        g.setOpacity (1.0f);
+        for (int k = 0; k < 3; ++k)
+            g.drawImage (proc.plain (padSwIds[k]) > 0.5f ? swPPOn : swPPOff, centred ({ layout::padSwX[k], layout::onY }, layout::ppSprW, layout::ppSprH));
+    }
+    else if (m == 5)
+    {
+        const bool bl = proc.plain ("verbBloom") > 0.5f;
+        g.setOpacity (1.0f);
+        g.drawImage (bl ? swPPOn : swPPOff, centred ({ layout::modC[5] + dx, trk::swY }, layout::ppSprW, layout::ppSprH));
     }
     else if (m == 3)
     {
@@ -703,6 +955,19 @@ void SynthetikaEditor::askRepaint (Rectangle<int> r)
 }
 
 //==============================================================================
+String SynthetikaEditor::dispText (int d) const
+{
+    switch (d)
+    {
+        case 0: { const int i1 = roundToInt (proc.plain ("int1")) - 24; return (i1 > 0 ? "+" : "") + String (i1); }
+        case 1: { const int i2 = roundToInt (proc.plain ("int2")); return i2 == 0 ? String ("OFF") : ((i2 - 25 > 0 ? "+" : "") + String (i2 - 25)); }
+        case 2: return synthetika::pad::ArpSpec::patternName (roundToInt (proc.plain ("arpPattern")));
+        case 3: return roundToInt (proc.plain ("arpPattern")) == 6 ? String ("EDIT") : String (roundToInt (proc.plain ("arpOct")) + 1) + " OCT";
+        case 4: return synthetika::pad::ArpSpec::rateName (roundToInt (proc.plain ("arpRate")));
+        default: { const int t = roundToInt (proc.plain ("arpTempo")); return t <= 0 ? String ("HOST") : String (t + 39); }
+    }
+}
+
 String SynthetikaEditor::statusText (const String& id) const
 {
     auto* prm = proc.apvts.getParameter (id);
@@ -712,6 +977,12 @@ String SynthetikaEditor::statusText (const String& id) const
     if (id == "footswitch") return prm->getValue() > 0.5f ? "SYNTHETIKA ON" : "BYPASS";
     if (id == "ringFreq" && proc.plain ("ringTrack") > 0.5f)                // TRACK : FREQ choisit le rapport a la note jouee
         return "RING TRACK  NOTE X" + String (synthetika::Engine::ringRatio (proc.plain ("ringFreq")), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    if (id == "verbTime" && proc.plain ("verbBloom") > 0.5f)                 // BLOOM : TIME regle la duree (1 a 20 s), FREEZE en butee
+    {
+        const float t = proc.plain ("verbTime") * 0.001f;
+        return t >= 0.985f ? String ("BLOOM  FREEZE") : "BLOOM  " + String (synthetika::pad::Bloom::decaySeconds (t), 1) + " S";
+    }
+    if (id == "arpTempo" && proc.plain ("arpTempo") < 0.5f) return "ARP TEMPO  HOST (PROJECT)";
     return (name + "  " + prm->getCurrentValueAsText()).toUpperCase();
 }
 
@@ -749,7 +1020,7 @@ void SynthetikaEditor::timerCallback()
             const String id (watchIds[i]);
             if (! (id == "input" || id == "mix" || id == "output" || id == "synthMix" || id == "distGain" || id.startsWith ("mod") && ! id.endsWith ("On")
                    || id == "ringFreq" || id == "ringMix" || id == "crush" || id == "bits" || id == "verbTime" || id == "verbMix"
-                   || id == "oct2" || id == "oct1" || id == "octUp" || id == "gate"))
+                   || id == "oct2" || id == "oct1" || id == "octUp" || id == "gate" || id == "swell" || id == "arpGate" || id == "arpSwing"))
                 discrete = true;
             if (id == "order") layoutKnobs();
         }
@@ -763,14 +1034,19 @@ void SynthetikaEditor::timerCallback()
         nChanged = 0; statusUntil = 0;
         askRepaintUnits (layout::presetRect.expanded (60, 4));
     }
-    if (nChanged == 1 && ! presetChanged) { showStatus (watchIds[changed]); if (String (watchIds[changed]) != "gate") proc.markModified(); }   // le gate ne fait pas partie des presets
+    if (nChanged == 1 && ! presetChanged)
+    {
+        showStatus (watchIds[changed]);
+        const String cid (watchIds[changed]);
+        if (cid != "gate" && cid != "padHold" && cid != "padDrone") proc.markModified();   // gate, HOLD et DRONE : hors presets (jeu au pied)
+    }
     if (discrete) repaint();
 
     // MIDI Learn : attente puis confirmation dans la ligne d'etat
     const int lt = proc.learnTarget.load();
     const int learned = proc.lastLearned.exchange (-1);
     if (learned >= 0) { statusLine = (String (SynthetikaProcessor::learnDef (learned).name) + " = CC " + String (proc.ccMap[learned].load())).toUpperCase(); statusUntil = now + 2000; }
-    else if (lt >= 0) { statusLine = "MIDI LEARN \xc2\xb7 " + String (SynthetikaProcessor::learnDef (lt).name).toUpperCase(); statusUntil = now + 250; }
+    else if (lt >= 0) { statusLine = String (CharPointer_UTF8 ("MIDI LEARN \xc2\xb7 ")) + String (SynthetikaProcessor::learnDef (lt).name).toUpperCase(); statusUntil = now + 250; }
     const int mc = proc.midiCounter.load();
     if (mc != lastMidi) { lastMidi = mc; midiFlash = 6; }
     if (midiFlash > 0 && --midiFlash == 0) askRepaintUnits (layout::presetRect.expanded (3));
@@ -784,6 +1060,14 @@ void SynthetikaEditor::timerCallback()
         askRepaintUnits (layout::presetRect.expanded (3));
     }
 
+    // editeur de pas ouvert : la rangee des numeros suit le pas joue (redessin de cette rangee seulement, s'il change)
+    if (arpEd != nullptr)
+    {
+        const bool steps = roundToInt (proc.plain ("arpPattern")) == 6 && proc.plain ("arpOn") > 0.5f;
+        const int ps = steps ? proc.arpPlayingStep() : -1;
+        if (ps != arpEd->drawnPlay) arpEd->repaint (scaled (ArpStepEditor::stepRow()));
+        if (discrete || nChanged > 0) arpEd->repaint();
+    }
     // LED et anneau du footswitch : fondu 0,45 a l'allumage / 0,28 a l'extinction
     const float inL = proc.inLevel.load();
     const float inTarget = jlimit (0.0f, 1.0f, (Decibels::gainToDecibels (inL, -80.0f) + 54.0f) / 40.0f);
@@ -816,16 +1100,18 @@ SynthetikaEditor::Hit SynthetikaEditor::hitAt (Point<float> u) const
     if (centred (layout::delC, 34, 34).contains (u))  { h.kind = hDelete; return h; }
     for (int i = 0; i < 6; ++i) if (centred (layout::engPos[i], layout::keyW + 6, layout::keyH + 6).contains (u)) { h.kind = hEngine; h.a = i; return h; }
     if (centred ({ layout::modC[3] + columnDx (3), trk::swY }, layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hRingTrack; return h; }
+    if (centred ({ layout::modC[5] + columnDx (5), trk::swY }, layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hBloom; return h; }
+    for (int k = 0; k < 3; ++k) if (centred ({ layout::padSwX[k], layout::onY }, layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hPadSw; h.a = k; return h; }
     for (int i = 0; i < 4; ++i) if (centred ({ layout::modeX, layout::modeY[i] }, layout::modeW + 4, layout::modeH + 6).contains (u)) { h.kind = hMode; h.a = i; return h; }
     for (int i = 0; i < 2; ++i) if (centred (layout::ppPos[i], layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hPrePost; h.a = i; return h; }
     for (int m = 0; m < 6; ++m)
-        if (centred ({ layout::modC[m] + columnDx (m), layout::onY }, layout::onW + 6, layout::onH + 8).contains (u)) { h.kind = hOn; h.a = m; return h; }
-    for (int r = 0; r < 2; ++r)
+        if (centred ({ m == 0 ? layout::synthOnX : layout::modC[m] + columnDx (m), layout::onY }, layout::onW + 6, layout::onH + 8).contains (u)) { h.kind = hOn; h.a = m; return h; }
+    for (int d = 0; d < 6; ++d)
     {
-        const float y = layout::intRows[r];
-        if (centred ({ layout::intX0 - layout::intArrowDx, y }, 26, 24).contains (u)) { h.kind = hIntArrow; h.a = r; h.b = -1; return h; }
-        if (centred ({ layout::intX1 + layout::intArrowDx, y }, 26, 24).contains (u)) { h.kind = hIntArrow; h.a = r; h.b = 1; return h; }
-        if (Rectangle<float> (layout::intX0, y - 13, layout::intX1 - layout::intX0, 26).contains (u)) { h.kind = hIntDisp; h.a = r; return h; }
+        const float y = layout::intRows[d / 2], cx = layout::dispC[d % 2];
+        if (centred ({ cx - layout::dispArrowDx, y }, 22, 24).contains (u)) { h.kind = hIntArrow; h.a = d; h.b = -1; return h; }
+        if (centred ({ cx + layout::dispArrowDx, y }, 22, 24).contains (u)) { h.kind = hIntArrow; h.a = d; h.b = 1; return h; }
+        if (centred ({ cx, y }, layout::dispW + 4, 26).contains (u)) { h.kind = hIntDisp; h.a = d; return h; }
     }
     if (u.getDistanceFrom (layout::fsPos) < layout::fsBtnR * 1.45f) { h.kind = hFs; return h; }
     if (centred (oct::onC, layout::onW + 6, layout::onH + 8).contains (u)) { h.kind = hOctOn; return h; }
@@ -844,7 +1130,9 @@ int SynthetikaEditor::learnIndexForHit (const Hit& h) const
         case hRingTrack: return SynthetikaProcessor::learnIndexOf ("ringTrack");
         case hOn:       return SynthetikaProcessor::learnIndexOf (onIds[h.a]);
         case hIntArrow:
-        case hIntDisp:  return SynthetikaProcessor::learnIndexOf (h.a == 0 ? "int1" : "int2");
+        case hIntDisp:  return SynthetikaProcessor::learnIndexOf (dispIds[jlimit (0, 5, h.a)]);
+        case hPadSw:    return SynthetikaProcessor::learnIndexOf (padSwIds[jlimit (0, 2, h.a)]);
+        case hBloom:    return SynthetikaProcessor::learnIndexOf ("verbBloom");
         case hFs:       return SynthetikaProcessor::learnIndexOf ("footswitch");
         case hOctOn:    return SynthetikaProcessor::learnIndexOf ("octOn");
         case hHandle:   return SynthetikaProcessor::learnIndexOf ("order");
@@ -896,14 +1184,10 @@ void SynthetikaEditor::mouseDown (const MouseEvent& e)
         case hOn:         toggleParam (onIds[h.a]); break;
         case hOctOn:      toggleParam ("octOn"); break;
         case hRingTrack:  toggleParam ("ringTrack"); break;
-        case hIntArrow:
-        {
-            const char* id = h.a == 0 ? "int1" : "int2";
-            const int n = h.a == 0 ? 49 : 50;
-            setChoice (id, jlimit (0, n - 1, roundToInt (proc.plain (id)) + h.b));
-            break;
-        }
-        case hIntDisp:    openDrum (h.a); break;
+        case hIntArrow:   if (h.a == 3 && roundToInt (proc.plain ("arpPattern")) == 6) openArpEditor(); else stepChoice (dispIds[jlimit (0, 5, h.a)], h.b); break;
+        case hPadSw:      toggleParam (padSwIds[jlimit (0, 2, h.a)]); break;
+        case hBloom:      toggleParam ("verbBloom"); break;
+        case hIntDisp:    if (h.a == 3 && roundToInt (proc.plain ("arpPattern")) == 6) openArpEditor(); else openDrum (h.a); break;
         case hFs:         toggleParam ("footswitch"); repaint (scaled (centred (layout::fsPos, 120, 120))); break;
         case hHandle:     dragModule = h.a; dragStartX = u.x; dragOffset = 0; setMouseCursor (MouseCursor::DraggingHandCursor); break;
         default: break;
@@ -958,23 +1242,40 @@ void SynthetikaEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDeta
     const auto h = hitAt (e.position / unitScale());
     const int d = w.deltaY > 0 ? 1 : (w.deltaY < 0 ? -1 : 0);
     if (d == 0) return;
-    if (h.kind == hIntDisp || h.kind == hIntArrow)
-    {
-        const char* id = h.a == 0 ? "int1" : "int2";
-        setChoice (id, jlimit (0, h.a == 0 ? 48 : 49, roundToInt (proc.plain (id)) + d));
-    }
+    if (h.kind == hIntDisp || h.kind == hIntArrow) stepChoice (dispIds[jlimit (0, 5, h.a)], d);
     else if (h.kind == hEngine) setChoice ("engine", jlimit (0, 5, roundToInt (proc.plain ("engine")) - d));
     else if (h.kind == hMode)   setChoice ("distMode", jlimit (0, 3, roundToInt (proc.plain ("distMode")) - d));
 }
 
 //==============================================================================
+void SynthetikaEditor::openArpEditor()
+{
+    drum.reset();
+    arpEd = std::make_unique<ArpStepEditor> (proc, boldFace, medFace);
+    arpEd->unit = unitScale();
+    Component::SafePointer<SynthetikaEditor> safeEd (this);
+    arpEd->onClose = [safeEd] { MessageManager::callAsync ([safeEd] { if (auto* ed = safeEd.getComponent()) { ed->arpEd.reset(); ed->repaint(); } }); };
+    arpEd->setBounds (getLocalBounds());
+    addAndMakeVisible (*arpEd);
+    arpEd->grabKeyboardFocus();
+}
+
+void SynthetikaEditor::stepChoice (const char* id, int delta)
+{
+    if (auto* c = dynamic_cast<AudioParameterChoice*> (proc.apvts.getParameter (id)))
+        setChoice (id, jlimit (0, c->choices.size() - 1, c->getIndex() + delta));
+}
+
 void SynthetikaEditor::openDrum (int which)
 {
-    const char* id = which == 0 ? "int1" : "int2";
+    which = jlimit (0, 5, which);
+    const char* id = dispIds[which];
     auto* c = dynamic_cast<AudioParameterChoice*> (proc.apvts.getParameter (id));
     if (c == nullptr) return;
     const float s = unitScale();
-    const auto anchor = Rectangle<float> (layout::intX0, layout::intRows[which] - layout::intH * 0.5f, layout::intX1 - layout::intX0, layout::intH)
+    // tambour centre sur l'ecran qui l'ouvre (largeur des deux fleches comprise)
+    const float cx = layout::dispC[which % 2], y = layout::intRows[which / 2];
+    const auto anchor = Rectangle<float> (cx - layout::dispArrowDx - 10.0f, y - layout::intH * 0.5f, 2.0f * (layout::dispArrowDx + 10.0f), layout::intH)
                             .transformedBy (AffineTransform::scale (s));
     String idStr (id);
     drum = std::make_unique<DrumSelector> (c->choices, c->getIndex(), anchor, amber, medFace,
@@ -1069,6 +1370,8 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
         menu.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         menu.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccMap[learnIdx].load() >= 0);
         menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        const String lid (SynthetikaProcessor::learnDef (learnIdx).id);
+        if (lid.startsWith ("arp")) { menu.addSeparator(); menu.addItem (1300, "Edit arpeggio steps..."); }
         return menu;
     }
 
@@ -1085,6 +1388,7 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
     if (auto* c = dynamic_cast<AudioParameterChoice*> (proc.apvts.getParameter ("order")))
         for (int i = 0; i < c->choices.size(); ++i) order.addItem (60 + i, c->choices[i], true, c->getIndex() == i);
     menu.addSubMenu ("Settings", order);
+    menu.addItem (1300, "Edit arpeggio steps...");
     menu.addSeparator();
 
     PopupMenu midi;
@@ -1126,5 +1430,6 @@ void SynthetikaEditor::showContextMenu (int learnIdx)
             else if (r >= 1100 && r < 1100 + SynthetikaProcessor::numLearn) pr.ccMap[r - 1100].store (-1);
             else if (r == 1200) pr.learnTarget.store (-1);
             else if (r == 1201) { pr.learnTarget.store (-1); pr.resetMidiMap(); }
+            else if (r == 1300) ed.openArpEditor();
         });
 }

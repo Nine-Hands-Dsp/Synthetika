@@ -23,6 +23,11 @@ struct SynthPreset
     int order;
     bool octOn = false; float oct2 = 0.0f, oct1 = 70.0f, octUp = 0.0f;   // octaver : niveaux -2 / -1 / +1 (%)
     bool ringTrack = false;                                              // Ring Mod : porteuse = note jouee x rapport
+    float swell = 0.0f;                                                  // SWELL (%)
+    bool arpOn = false; int arpPattern = 0, arpRate = 4, arpOct = 1, arpTempo = 0;   // arpTempo 0 = tempo du projet
+    bool verbBloom = false;                                              // reverb BLOOM (ambiance 1 a 20 s)
+    float arpGate = 55.0f, arpSwing = 0.0f; int arpLength = 8; bool arpStepInterval = false;
+    const char* arpSeq = nullptr;                                        // pas du motif STEPS (texte, nullptr = motif par defaut)
 };
 
 class SynthetikaProcessor : public juce::AudioProcessor, private juce::Timer
@@ -78,7 +83,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 32;
+    static constexpr int numLearn = 45;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];
@@ -88,7 +93,14 @@ public:
 
     // ---------------- affichage ----------------
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, trackedHz { 0.0f }, gateLevel { 0.0f };
-    std::atomic<int> uiSizeIdx { -1 };   // taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
+    std::atomic<int> uiSizeIdx { -1 };
+    // motif STEPS de l'arpegiateur : 16 pas (pad::ArpStep::pack), lus sans verrou par le thread audio
+    std::atomic<std::uint32_t> arpSteps[16];
+    juce::String arpSeqText() const;
+    void setArpSeqText (const juce::String& s);
+    static juce::String defaultArpSeq();
+    void setArpStep (int i, std::uint32_t v) { arpSteps[juce::jlimit (0, 15, i)].store (v); markModified(); }
+    int arpPlayingStep() const { return engine.arpPlayStep.load (std::memory_order_relaxed); }   // taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
     std::atomic<int> uiHeight { 0 };
 
 private:
@@ -117,6 +129,6 @@ private:
     juce::CriticalSection nameLock;
     void setName (const juce::String& n, int factory) { { const juce::ScopedLock sl (nameLock); currentName = n; } factoryIndex = factory; modified = false; ++presetCounter; }
 
-    std::atomic<float>* raw[40] {};   // >= nombre d'identifiants de rawIds (33 en 1.8.0)
+    std::atomic<float>* raw[48] {};   // >= nombre d identifiants de rawIds (42 en 1.9.0, verifie par static_assert)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SynthetikaProcessor)
 };

@@ -31,6 +31,18 @@ static const SynthPreset factoryPresets[] =
     { "Poly Synth",            0, 100,  0,  true, 100, 5,  7,  12,   false, 30, 0, 0,   true,  30, 45,  false, 440, 50,  false, 0, 24,   true, 300, 15,  0 },
     { "Poly Pad",              0, 100,  0,  true,  85, 5,  7,  12,   false, 30, 0, 0,   true,  70, 75,  false, 440, 50,  false, 0, 24,   true, 750, 28,  0 },
     { "Tracked Bells",         0, 100,  0,  true, 100, 2,  7,  12,   false, 30, 0, 0,   true,  20, 40,  true, 1200, 55,  false, 0, 24,   true, 420, 20,  2,   false, 0, 70, 0, true },
+    // 1.9.0 : nappes, drones, arpeges (HOLD et DRONE se jouent au pied : ils ne font pas partie des presets)
+    //                                                                                                                                       oct              track | swell arp pat rate oct tempo bloom
+    { "Frozen Strings",        0, 100,  0,  true, 100, 3,  7,  12,   false, 30, 0, 0,   true,  25, 35,  false, 440, 50,  false, 0, 24,   true, 550, 30,  0,   false, 0, 70, 0, false,   25, false, 0, 4, 1, 0, true },
+    { "Ambient Swell",         0, 100,  0,  true, 100, 5,  7,  12,   false, 30, 0, 0,   true,  30, 45,  false, 440, 50,  false, 0, 24,   true, 650, 33,  0,   false, 0, 70, 0, false,   60, false, 0, 4, 1, 0, true },
+    { "Drone Pad",             0, 100,  0,  true, 100, 1,  7,  12,   false, 30, 0, 0,   true,  30, 40,  false, 440, 50,  false, 0, 24,   true, 400, 22,  0,   false, 0, 70, 0, false,    0, false, 0, 4, 1, 0, true },
+    { "Arp 16th",              0, 100,  0,  true, 100, 1,  7,  12,   false, 30, 0, 0,   true,  25, 40,  false, 440, 50,  false, 0, 24,   true, 350, 20,  0,   false, 0, 70, 0, false,    0, true,  0, 4, 2, 0, true },
+    { "Poly Arp",              0, 100,  0,  true, 100, 5,  7,  12,   false, 30, 0, 0,   true,  20, 35,  false, 440, 50,  false, 0, 24,   true, 400, 25,  0,   false, 0, 70, 0, false,    0, true,  2, 2, 2, 0, true },
+    // motifs STEPS (pas programmes) : notes de l'accord, accents, liaisons, swing
+    { "Step Pulse",            0, 100,  0,  true, 100, 1,  7,  12,   false, 30, 0, 0,   true,  25, 40,  false, 440, 50,  false, 0, 24,   true, 300, 18,  0,   false, 0, 70, 0, false,    0, true,  6, 4, 1, 0, true,  60, 22, 16, false,
+      "n.1.0.0.1 n.1.0.1.0 n.3.0.0.0 n.2.0.0.0 n.1.0.0.1 t.1.0.0.0 n.3.0.0.0 n.4.0.0.0 n.1.0.0.1 n.2.0.1.0 n.3.0.0.0 r.1.0.0.0 n.7.0.0.1 r.1.0.0.0 n.3.0.0.0 n.2.0.0.0" },
+    { "Root Riff",             0, 100,  0,  true, 100, 0,  7,  12,   true,  25, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   true, 250, 12,  0,   false, 0, 70, 0, false,    0, true,  6, 4, 1, 0, false, 70, 15, 8,  true,
+      "n.1.0.0.1 n.1.0.0.0 n.1.12.0.0 n.1.7.0.0 r.1.0.0.0 n.1.10.0.1 n.1.12.0.0 n.1.7.0.0" },
 };
 
 int SynthetikaProcessor::getNumFactoryPresets() { return (int) std::size (factoryPresets); }
@@ -75,6 +87,19 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "octOn",     "Octaver On",     learnToggle },
         { "gate",      "Noise Gate",     learnContinuous },
         { "ringTrack", "Ring Mod Track", learnToggle },
+        { "swell",     "Swell",          learnContinuous },
+        { "padHold",   "Hold",           learnToggle },
+        { "padDrone",  "Drone",          learnToggle },
+        { "arpOn",     "Arpeggiator On", learnToggle },
+        { "arpPattern","Arp Pattern",    learnSelector },
+        { "arpRate",   "Arp Rate",       learnSelector },
+        { "arpOct",    "Arp Octaves",    learnSelector },
+        { "arpTempo",  "Arp Tempo",      learnSelector },
+        { "verbBloom", "Reverb Bloom",   learnToggle },
+        { "arpGate",   "Arp Gate",       learnContinuous },
+        { "arpSwing",  "Arp Swing",      learnContinuous },
+        { "arpLength", "Arp Steps",      learnSelector },
+        { "arpStepMode","Arp Step Mode", learnSelector },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -130,6 +155,7 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("bits", "Bitcrush Resolution", { 1.0f, 24.0f, 0.01f }, d.bits, [] (float v, int) { return String (v, 1) + " bits"; });
     bl ("verbOn", "Gated Reverb On", d.verbOn);
     fl ("verbTime", "Gated Reverb Time", { 0.0f, 1000.0f, 0.1f }, d.verbTime, [] (float v, int) { return String (roundToInt (v)) + " ms"; });
+    bl ("verbBloom", "Reverb Bloom", d.verbBloom);
     fl ("verbMix", "Gated Reverb Mix", { 0.0f, 100.0f, 0.01f }, d.verbMix, pct);
     ch ("order", "Effect Order", { "Bitcrush > Ring Mod > Reverb", "Bitcrush > Reverb > Ring Mod", "Ring Mod > Bitcrush > Reverb",
                                    "Ring Mod > Reverb > Bitcrush", "Reverb > Bitcrush > Ring Mod", "Reverb > Ring Mod > Bitcrush" }, d.order);
@@ -137,6 +163,20 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("oct2", "Octave -2", { 0.0f, 100.0f, 0.01f }, d.oct2, pct);
     fl ("oct1", "Octave -1", { 0.0f, 100.0f, 0.01f }, d.oct1, pct);
     fl ("octUp", "Octave +1", { 0.0f, 100.0f, 0.01f }, d.octUp, pct);
+    // 1.9.0 : nappes, drones, pads, arpegiateur
+    fl ("swell", "Swell", { 0.0f, 100.0f, 0.01f }, d.swell, [] (float v, int) { const float s = synthetika::Engine::swellSeconds (v * 0.01f); return s <= 0.0f ? String ("OFF") : (s < 1.0f ? String (roundToInt (s * 1000.0f)) + " ms" : String (s, 1) + " s"); });
+    bl ("padHold", "Hold", false);
+    bl ("padDrone", "Drone", false);
+    bl ("arpOn", "Arpeggiator On", d.arpOn);
+    ch ("arpPattern", "Arp Pattern", { "Up", "Down", "Up/Down", "Down/Up", "Random", "Chord", "Steps" }, d.arpPattern);
+    fl ("arpGate", "Arp Gate", { 5.0f, 100.0f, 0.01f }, d.arpGate, pct);
+    fl ("arpSwing", "Arp Swing", { 0.0f, 100.0f, 0.01f }, d.arpSwing, pct);
+    { StringArray ls; for (int k = 1; k <= 16; ++k) ls.add (String (k) + (k == 1 ? " step" : " steps")); ch ("arpLength", "Arp Steps", ls, d.arpLength - 1); }
+    ch ("arpStepMode", "Arp Step Mode", { "Chord notes", "Intervals" }, d.arpStepInterval ? 1 : 0);
+    ch ("arpRate", "Arp Rate", { "1/4", "1/8.", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, d.arpRate);
+    ch ("arpOct", "Arp Octaves", { "1 Oct", "2 Oct", "3 Oct" }, d.arpOct - 1);
+    StringArray tempos { "Host" }; for (int b = 40; b <= 240; ++b) tempos.add (String (b) + " BPM");
+    ch ("arpTempo", "Arp Tempo", tempos, d.arpTempo <= 0 ? 0 : d.arpTempo - 39);
     // NOISE GATE (hors presets : reglage de la guitare et de la chaine) ; potard au minimum = OFF
     fl ("gate", "Noise Gate", { -91.0f, -20.0f, 0.01f }, -60.0f, [] (float v, int) { return v <= -90.5f ? String ("OFF") : String (roundToInt (v)) + " dB"; });
     bl ("footswitch", "Footswitch", true);
@@ -146,11 +186,15 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
 
 static const char* const rawIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                       "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack" };
+                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack",
+                                      "swell", "padHold", "padDrone", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
+                                      "arpGate", "arpSwing", "arpLength", "arpStepMode" };
 
 enum { rIn, rMix, rOut, rSynOn, rSynMix, rEng, rInt1, rInt2, rDistOn, rDistGain, rDistMode, rDistPos, rModOn, rModDepth, rModMix, rRingOn, rRingFreq, rRingMix,
-       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, rRingTrack, numRaw };
-static_assert (numRaw == (int) (sizeof (rawIds) / sizeof (rawIds[0])) && numRaw <= 40, "rawIds, enum et taille de raw[] doivent correspondre");
+       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, rRingTrack,
+       rSwell, rHold, rDrone, rArpOn, rArpPat, rArpRate, rArpOct, rArpTempo, rBloom,
+       rArpGate, rArpSwing, rArpLen, rArpMode, numRaw };
+static_assert (numRaw == (int) (sizeof (rawIds) / sizeof (rawIds[0])) && numRaw <= 48,   /* taille de raw[] dans PluginProcessor.h */ "rawIds, enum et taille de raw[] doivent correspondre");
 
 SynthetikaProcessor::SynthetikaProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
@@ -158,6 +202,8 @@ SynthetikaProcessor::SynthetikaProcessor()
       apvts (*this, nullptr, "SYNTHETIKA", createLayout())
 {
     for (int i = 0; i < numRaw; ++i) raw[i] = apvts.getRawParameterValue (rawIds[i]);
+    for (auto& st : arpSteps) st.store (0);
+    setArpSeqText (defaultArpSeq());
     for (int i = 0; i < numLearn; ++i) { pendingValue[i] = 0.0f; pendingSet[i] = false; learnParam[i] = apvts.getParameter (learnDef (i).id); }
     resetMidiMap();
     startTimerHz (60);
@@ -296,7 +342,7 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.outGain  = synthetika::dbToGain (cont (2, rOut));
     p.synthOn  = rv (rSynOn) > 0.5f;
     p.synthMix = cont (3, rSynMix) * 0.01f;
-    p.engine   = jlimit (0, 4, roundToInt (rv (rEng)));
+    p.engine   = jlimit (0, 5, roundToInt (rv (rEng)));          // 0..5 : POLY compris (la 1.8.0 bornait a 4)
     p.int1     = roundToInt (rv (rInt1)) - 24;
     const int i2 = roundToInt (rv (rInt2));
     p.int2On   = i2 > 0; p.int2 = i2 - 25;
@@ -325,6 +371,21 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.octUp    = cont (28, rOctUp) * 0.01f;
     p.gateDb   = cont (30, rGate);
     p.ringTrack = rv (rRingTrack) > 0.5f;
+    p.swell     = cont (32, rSwell) * 0.01f;
+    p.padHold   = rv (rHold) > 0.5f;
+    p.padDrone  = rv (rDrone) > 0.5f;
+    p.arpOn     = rv (rArpOn) > 0.5f;
+    p.arpPattern = jlimit (0, synthetika::pad::ArpSpec::numPatterns - 1, roundToInt (rv (rArpPat)));
+    p.arpGate   = cont (41, rArpGate) * 0.01f;
+    p.arpSwing  = cont (42, rArpSwing) * 0.01f;
+    p.arpLength = jlimit (1, 16, roundToInt (rv (rArpLen)) + 1);
+    p.arpStepInterval = roundToInt (rv (rArpMode)) == 1;
+    for (int k = 0; k < 16; ++k) p.arpSteps[k] = arpSteps[k].load (std::memory_order_relaxed);
+    p.arpRate   = jlimit (0, 6, roundToInt (rv (rArpRate)));
+    p.arpOct    = jlimit (1, 3, roundToInt (rv (rArpOct)) + 1);
+    const int tp = roundToInt (rv (rArpTempo));
+    p.arpTempo  = tp <= 0 ? 0 : jlimit (40, 240, tp + 39);
+    p.verbBloom = rv (rBloom) > 0.5f;
 }
 
 void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -349,6 +410,14 @@ void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& 
 
     synthetika::Params p;
     readParams (p);
+    // tempo du projet pour l'arpegiateur (cale sur la mesure quand le projet joue)
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm()) p.hostBpm = (float) *b;
+            if (auto q = pos->getPpqPosition()) p.hostPpq = *q;
+            p.hostPlaying = pos->getIsPlaying() && pos->getPpqPosition().hasValue();
+        }
     const int nCh = jmin (2, buffer.getNumChannels());
     float* io[2] = { buffer.getWritePointer (0), nCh > 1 ? buffer.getWritePointer (1) : nullptr };
     engine.process (io, nCh, n, p);
@@ -374,6 +443,48 @@ void SynthetikaProcessor::applyPreset (const SynthPreset& p)
     setParamValue ("verbOn", p.verbOn ? 1.0f : 0.0f); setParamValue ("verbTime", p.verbTime); setParamValue ("verbMix", p.verbMix);
     setParamValue ("order", (float) p.order);
     setParamValue ("octOn", p.octOn ? 1.0f : 0.0f); setParamValue ("oct2", p.oct2); setParamValue ("oct1", p.oct1); setParamValue ("octUp", p.octUp);
+    setParamValue ("swell", p.swell); setParamValue ("arpOn", p.arpOn ? 1.0f : 0.0f); setParamValue ("arpPattern", (float) p.arpPattern);
+    setParamValue ("arpRate", (float) p.arpRate); setParamValue ("arpOct", (float) (p.arpOct - 1));
+    setParamValue ("arpTempo", p.arpTempo <= 0 ? 0.0f : (float) (p.arpTempo - 39)); setParamValue ("verbBloom", p.verbBloom ? 1.0f : 0.0f);
+    setParamValue ("arpGate", p.arpGate); setParamValue ("arpSwing", p.arpSwing); setParamValue ("arpLength", (float) (p.arpLength - 1));
+    setParamValue ("arpStepMode", p.arpStepInterval ? 1.0f : 0.0f);
+    setArpSeqText (p.arpSeq != nullptr ? String (p.arpSeq) : defaultArpSeq());
+}
+
+// motif STEPS en texte : un pas par mot, separes par des espaces ; chaque pas = « genre.degre.intervalle.octave.accent »
+// (genre : n note, r silence, t liaison)
+String SynthetikaProcessor::defaultArpSeq()
+{
+    return "n.1.0.0.1 n.3.7.0.0 n.2.12.0.0 n.3.7.0.0 n.4.0.0.1 n.3.7.0.0 n.2.12.0.0 n.3.10.0.0 "
+           "n.1.0.0.0 n.2.0.0.0 n.3.0.0.0 n.4.0.0.0 n.5.0.0.0 n.6.0.0.0 n.7.0.0.0 r.1.0.0.0";
+}
+String SynthetikaProcessor::arpSeqText() const
+{
+    StringArray w;
+    for (auto& a : arpSteps)
+    {
+        const auto st = synthetika::pad::ArpStep::unpack (a.load());
+        w.add (String (st.kind == 1 ? "r" : st.kind == 2 ? "t" : "n") + "." + String (st.deg) + "." + String (st.semi) + "." + String (st.oct) + "." + String (st.acc ? 1 : 0));
+    }
+    return w.joinIntoString (" ");
+}
+void SynthetikaProcessor::setArpSeqText (const String& s)
+{
+    StringArray w; w.addTokens (s, " ", ""); w.removeEmptyStrings();
+    for (int k = 0; k < 16; ++k)
+    {
+        synthetika::pad::ArpStep st;
+        if (k < w.size())
+        {
+            StringArray f; f.addTokens (w[k], ".", "");
+            st.kind = f[0] == "r" ? 1 : f[0] == "t" ? 2 : 0;
+            if (f.size() > 1) st.deg = jlimit (1, 7, f[1].getIntValue());
+            if (f.size() > 2) st.semi = jlimit (-12, 24, f[2].getIntValue());
+            if (f.size() > 3) st.oct = jlimit (-2, 2, f[3].getIntValue());
+            if (f.size() > 4) st.acc = f[4].getIntValue() != 0;
+        }
+        arpSteps[k].store (st.pack());
+    }
 }
 
 void SynthetikaProcessor::applyFactoryPreset (int i)
@@ -406,7 +517,9 @@ StringArray SynthetikaProcessor::userPresetNames() const
 
 static const char* const presetParamIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                               "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix", "order",
-                                              "octOn", "oct2", "oct1", "octUp", "ringTrack" };   // octaver et TRACK aussi (1.8.0)
+                                              "octOn", "oct2", "oct1", "octUp", "ringTrack",
+                                              "swell", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
+                                              "arpGate", "arpSwing", "arpLength", "arpStepMode" };   // octaver et TRACK (1.8.0), nappes et arpege (1.9.0)
 
 bool SynthetikaProcessor::saveUserPreset (const String& nameIn)
 {
@@ -416,6 +529,7 @@ bool SynthetikaProcessor::saveUserPreset (const String& nameIn)
     XmlElement x ("SynthetikaPreset");
     x.setAttribute ("name", name);
     for (auto* id : presetParamIds) x.setAttribute (id, (double) plain (id));
+    x.setAttribute ("arpSeq", arpSeqText());
     const bool ok = x.writeTo (dir.getChildFile (name + ".preset"));
     if (ok) setName (name, -1);
     return ok;
@@ -426,6 +540,7 @@ bool SynthetikaProcessor::loadUserPreset (const String& name)
     auto x = XmlDocument::parse (userPresetFolder().getChildFile (name + ".preset"));
     if (x == nullptr) return false;
     for (auto* id : presetParamIds) if (x->hasAttribute (id)) setParamValue (id, (float) x->getDoubleAttribute (id));
+    setArpSeqText (x->hasAttribute ("arpSeq") ? x->getStringAttribute ("arpSeq") : defaultArpSeq());
     setName (name, -1);
     return true;
 }
@@ -456,6 +571,7 @@ void SynthetikaProcessor::getStateInformation (MemoryBlock& dest)
     state.setProperty ("presetFactory", factoryIndex.load(), nullptr);
     state.setProperty ("presetModified", modified.load(), nullptr);
     state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    state.setProperty ("arpSeq", arpSeqText(), nullptr);
     for (int i = 0; i < numLearn; ++i) state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
@@ -477,6 +593,7 @@ void SynthetikaProcessor::setStateInformation (const void* data, int size)
                 uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
             }
             apvts.replaceState (state);
+            setArpSeqText (state.getProperty ("arpSeq", defaultArpSeq()).toString());
             setName (state.getProperty ("presetName", "Future Funk").toString(), (int) state.getProperty ("presetFactory", 0));
             modified = (bool) state.getProperty ("presetModified", false);
         }

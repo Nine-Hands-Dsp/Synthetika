@@ -13,6 +13,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstdint>
+#include "OctaveBank.h"
 
 namespace synthetika
 {
@@ -133,102 +134,6 @@ struct Osc
         sq = (ph < duty ? 1.0f : -1.0f) + blep (ph, dt) - blep (p2, dt);
         ph += dt; if (ph >= 1.0f) ph -= 1.0f;
     }
-};
-// ------------------------------------------------------------------ octaver (facon OC-2 / POG, independant du synthe)
-// Sans latence : le son de la guitare, filtre autour de sa fondamentale, donne ses passages par zero ; chaque periode
-// recalcule la phase de trois oscillateurs (une octave dessous, deux octaves dessous, une octave dessus) qui restent
-// accroches a la corde cycle par cycle (slides, bends, vibrato suivis sans retard) et prennent son enveloppe.
-// Le filtre d'entree suit la note identifiee par le suivi de hauteur (sinon ~300 Hz) : les harmoniques ne creent
-// pas de faux passages par zero. Seuil a hysteresis relatif a l'enveloppe : le bruit et la fin de note ne declenchent rien.
-struct Octaver
-{
-    void prepare (float sampleRate) { sr = sampleRate; reset(); hp.setHz (18.0f, sr); envRel = std::exp (-1.0f / (0.030f * sr)); envSm = 1.0f - std::exp (-1.0f / (0.004f * sr)); gStep = 1.0f / (0.004f * sr); }
-    void reset()
-    {
-        lp1.reset(); lp2.reset(); hp.reset(); dc.reset(); fc = 300.0f; setCount = 0;
-        env = envPk = envB = 0; y1 = 0; armed = false; sinceCross = 0; pEst = 0; good = 0; phG = ph1 = ph2 = 0; gate = 0; cG = c1 = c2 = 0; corrN = 0;
-    }
-    // x : guitare (mono) ; hintHz : note suivie (0 si aucune) ; l2, l1, lu : niveaux -2, -1, +1 (0..1)
-    float run (float x, float hintHz, float l2, float l1, float lu, bool hold = false)
-    {
-        // filtre de detection, recalcule toutes les 32 echantillons (glissement doux de la coupure)
-        const float want = hintHz > 0.0f ? std::clamp (hintHz * 1.2f, 30.0f, 1200.0f) : 300.0f;
-        fc += 0.15f * (want - fc);
-        if (++setCount >= 32) { setCount = 0; lp1.set (fc, 0.62f, sr); lp2.set (fc, 0.62f, sr); }
-        const float y = lp2.lp (lp1.lp (hp.hp (x)));
-        const float ay = std::abs (y);
-        env = ay > env ? ay : env * envRel;
-        // niveau de la corde (toute la bande) : les octaves ont le volume de la note jouee, pas de sa seule fondamentale
-        const float ax = std::abs (x);
-        envPk = ax > envPk ? ax : envPk * envRel;
-        envB += envSm * (envPk - envB);
-
-        sinceCross += 1.0f;
-        const float h = 0.30f * env;
-        if (y < -h) armed = true;
-        const float hintP = hintHz > 0.0f ? sr / hintHz : 0.0f;
-        // note connue : un passage par zero trop tot (harmonique, attaque) est ignore, on attend la vraie periode
-        const bool early = hintP > 0.0f && sinceCross - 1.0f < 0.72f * hintP;
-        if (armed && y1 < 0.0f && y >= 0.0f && env > 1.0e-4f && early) armed = false;
-        if (armed && y1 < 0.0f && y >= 0.0f && env > 1.0e-4f)
-        {
-            armed = false;
-            const float fr = y1 / (y1 - y);                                     // position fractionnaire du passage
-            float since = sinceCross - 1.0f + fr;                                // periode mesuree (echantillons)
-            const float after = 1.0f - fr;
-            if (hintP > 0.0f && since > 1.5f * hintP) since /= std::round (since / hintP);   // un cycle manque : periode moyenne
-            if (since > sr / 1700.0f && since < sr / 18.0f)
-            {
-                if (hintP > 0.0f && std::abs (since / hintP - 1.0f) > 0.25f) since = hintP;  // mesure aberrante : la note suivie fait foi
-                if (hintP > 0.0f) { pEst = hintP; good = std::max (good, 1); }      // note suivie : sa periode exacte, les passages ne servent qu'a la phase
-                else if (pEst > 0.0f && std::abs (since / pEst - 1.0f) < 0.22f) { pEst += 0.5f * (since - pEst); good = std::min (good + 1, 8); }
-                else { pEst = since; good = (hintP > 0.0f && std::abs (since / hintP - 1.0f) < 0.08f) ? 1 : 0; }   // periode deja confirmee par le suivi
-                // phases recalees sur le passage par zero (guitare a 0) ; la sous-octave garde le demi-cycle (ou le quart
-                // de cycle) le plus proche : jamais de saut, l'ecart restant est rattrape en douceur sur une demi-periode
-                const float tg = after / pEst;
-                auto wrap = [] (float v) { return v - std::floor (v + 0.5f); };
-                if (gate <= 0.0f) { phG = tg; ph1 = 0.5f * tg; ph2 = 0.25f * tg; cG = c1 = c2 = 0.0f; corrN = 0; }
-                else
-                {
-                    const float eG = wrap (tg - phG);
-                    const float e1 = wrap (0.5f * tg - ph1), e1b = e1 - 0.5f * std::round (e1 / 0.5f);
-                    const float e2 = wrap (0.25f * tg - ph2), e2b = e2 - 0.25f * std::round (e2 / 0.25f);
-                    corrN = std::max (1, (int) (0.5f * pEst));
-                    // boucle a verrouillage de phase : avec une note suivie, on ne rattrape qu'une part de l'ecart
-                    // (cordes qui sonnent ensemble = passages par zero qui tremblent) ; sinon on rattrape tout
-                    const float k = hintP > 0.0f ? 0.3f : 1.0f;
-                    cG = k * eG / (float) corrN; c1 = k * e1b / (float) corrN; c2 = k * e2b / (float) corrN;
-                }
-            }
-            sinceCross = after;
-        }
-        y1 = y;
-        // la note vient d'etre identifiee par le suivi : on demarre tout de suite, cale sur le dernier passage par zero
-        if (good == 0 && gate <= 0.0f && hintHz > 0.0f && env > 3.0e-4f)
-        {
-            const float hp0 = sr / hintHz;
-            if (sinceCross < hp0)
-            { pEst = hp0; good = 1; phG = sinceCross / hp0; ph1 = 0.5f * phG; ph2 = 0.25f * phG; corrN = 0; }
-        }
-        const bool valid = ! hold && good >= 1 && pEst > 0.0f && sinceCross < 1.6f * pEst && env > 3.0e-4f;
-        gate = valid ? std::min (1.0f, gate + gStep) : std::max (0.0f, gate - gStep * (hold ? 1.5f : 0.5f));
-        if (pEst <= 0.0f || gate <= 0.0f) return dc.run (0.0f);
-        if (hintP > 0.0f && good > 0) pEst = hintP;
-        const float dt = 1.0f / pEst;
-        phG += dt; ph1 += 0.5f * dt; ph2 += 0.25f * dt;
-        if (corrN > 0) { phG += cG; ph1 += c1; ph2 += c2; --corrN; }
-        phG -= std::floor (phG); ph1 -= std::floor (ph1); ph2 -= std::floor (ph2);
-        // -1 : carre arrondi bien gras (OC-2) ; -2 : plus rond ; +1 : octave propre avec un peu de 2e harmonique
-        const float s1 = std::tanh (2.4f * std::sin (kTwoPi * ph1)) * 1.02f;
-        const float s2 = std::tanh (1.6f * std::sin (kTwoPi * ph2)) * 1.08f;
-        const float u  = 0.88f * std::sin (kTwoPi * 2.0f * phG) + 0.18f * std::sin (kTwoPi * 4.0f * phG);
-        const float a = std::min (0.55f * envB, 1.2f) * gate;
-        return dc.run (a * (l2 * s2 + l1 * s1 + lu * u));
-    }
-    float envPk = 0, envB = 0, envSm = 0.005f, cG = 0, c1 = 0, c2 = 0; int corrN = 0;
-    float sr = 48000.0f, fc = 300.0f, env = 0, envRel = 0.999f, y1 = 0, sinceCross = 0, pEst = 0, phG = 0, ph1 = 0, ph2 = 0, gate = 0, gStep = 0.005f;
-    int setCount = 0, good = 0; bool armed = false;
-    Svf lp1, lp2; OnePole hp; DcBlock dc;
 };
 // ------------------------------------------------------------------ suivi de hauteur monophonique (v1.2)
 // Signal decime vers ~11-12 kHz ; de 28 Hz (basse 5 cordes en Si, guitares 7 et 8 cordes) a 1,6 kHz.
@@ -741,6 +646,7 @@ struct Params
     bool  verbOn = false; float verbMs = 300, verbMix = 0.3f;
     int   order = 0;          // 0 C R V, 1 C V R, 2 R C V, 3 R V C, 4 V C R, 5 V R C
     bool  octOn = false; float oct2 = 0, oct1 = 0.7f, octUp = 0;   // octaver : niveaux -2 / -1 / +1
+    float gateDb = -60.0f;                                        // noise gate : seuil de -90 a -20 dBFS (en dessous de -90,5 : coupe)
     bool  active = true;
 };
 
@@ -767,11 +673,6 @@ public:
         envFast = envSlow = 0; amp = 0; lvlPeak = lvl = 0; gateOn = false; synDc[0].reset(); synDc[1].reset(); fEnv = 0; logF = std::log2 (110.0f); logFTarget = logF; haveNote = false;
         holdN = 0; waitN = 0; onsetN = 0; candVotes = 0; candLog = 0;
         armN = (int) (0.2f * (float) sampleRate); pickWarm = (int) (0.03f * (float) sampleRate);
-        nfQuiet = false; nfStableN = (int) (0.5f * (float) sampleRate);
-        sinceGood = 0; lostN = (int) (0.060f * (float) sampleRate);
-        nfRing.fill (1.0f); nfHist.fill (0.0f); nfHPos = 0; nfWarm = (int) (0.25f * (float) sampleRate); nfPos = nfCount = 0; nfBlockMin = 1.0f; nfBlockLen = (int) (0.05f * (float) sampleRate);
-        noiseFloor = 1.0e-4f; nfDnC = 1.0f - std::exp (-1.0f / (0.2f * (float) sampleRate)); nfUpK = std::exp (std::log (1.4125f) / (float) sampleRate);
-        noteLvl = 0.0f; noteLvlK = std::exp (std::log (0.5f) / (3.0f * (float) sampleRate)); gateOff = 0.001f;
         strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.030f * sr);
         slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
         fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
@@ -804,9 +705,12 @@ public:
         sVerbMs.reset (sr, 0.08f, 300.f); sVerbM.reset (sr, 0.03f, 0.3f); sActive.reset (sr, 0.015f, 1.0f);
         for (auto& g : modOnG) g.reset (sr, 0.01f, 0.0f);
         for (auto& g : voiceGain) g.reset (sr, 0.02f, 1.0f);
-        octaver.prepare (sr); octG.reset (sr, 0.01f, 0.0f); sOct2.reset (sr, 0.03f, 0.0f); sOct1.reset (sr, 0.03f, 0.0f); sOctU.reset (sr, 0.03f, 0.0f);
+        octBank.prepare (sr, std::max (64, maxBlock)); octBuf.assign ((size_t) std::max (64, maxBlock) + 8, 0.0f);
+        for (auto& v : octOut) v.assign ((size_t) std::max (64, maxBlock) + 8, 0.0f);
+        octRun = false;
+        ngEnv = 0.0f; ngOpen = false; ngHold = 0; ngDb = -100.0f; ngThr = -60.0f; ngHp1.reset(); ngHp2.reset(); ngHp1.setHz (40.0f, sr); ngHp2.setHz (40.0f, sr);
+        octG.reset (sr, 0.01f, 0.0f); sOct2.reset (sr, 0.03f, 0.0f); sOct1.reset (sr, 0.03f, 0.0f); sOctU.reset (sr, 0.03f, 0.0f);
         inPeak = outPeak = 0.0f;
-        (void) maxBlock;
     }
 
     float inPeak = 0.0f, outPeak = 0.0f;
@@ -821,7 +725,7 @@ public:
     float trackedHz() const { return haveNote ? std::exp2 (logF + lead) : 0.0f; }
     float synthLevel() const { return amp; }
     bool trackerBusy() const { return tracker.busy(); }
-    float dbgLvl() const { return lvl; } float dbgFloor() const { return noiseFloor; } float dbgGate() const { return gateOff; }
+    float dbgLvl() const { return lvl; } float gateGain() const { return ng; } bool gateOpen() const { return ngOpen || ngOff; }
 
     void process (float* const* io, int numCh, int n, const Params& p)
     {
@@ -854,6 +758,27 @@ public:
         const int waitMax = (int) (0.110f * sr), holdMax = (int) (0.080f * sr), onsetMax = (int) (0.050f * sr);
 
         float* L = io[0]; float* R = numCh > 1 ? io[1] : nullptr;
+        // octaver : le banc de filtres traite tout le bloc d'avance (meme signal que l'analyse : guitare apres INPUT)
+        {
+            const bool want = p.octOn || octG.v > 0.0f;
+            if (want && ! octRun) octBank.reset();
+            octRun = want;
+            if (octRun)
+            {
+                const int m = std::min (n, (int) octBuf.size() - 8);
+                Smooth g = sIn;
+                for (int i = 0; i < m; ++i) octBuf[(size_t) i] = 0.5f * (L[i] + (R ? R[i] : L[i])) * g.next();
+                float* o[4] = { octOut[0].data(), octOut[1].data(), octOut[2].data(), octOut[3].data() };
+                octBank.process (octBuf.data(), m, 0.0f, o);
+                for (int v = 0; v < 4; ++v) std::fill (octOut[v].begin() + m, octOut[v].end(), 0.0f);
+            }
+        }
+        // noise gate : seuil de -90 a -20 dBFS, potard au minimum = coupe
+        ngOff = p.gateDb <= -90.5f;
+        ngThrT = std::clamp (p.gateDb, -90.0f, -20.0f);
+        const float ngEnvRel = std::exp (-1.0f / (0.009f * sr)), ngThrC = std::exp (-1.0f / (0.020f * sr));
+        const float ngAtkC = std::exp (-1.0f / (0.0003f * sr)), ngRelC = std::exp (-1.0f / (0.120f * sr));
+        const int ngHoldN = (int) (0.050f * sr);
         for (int i = 0; i < n; ++i)
         {
             const float rawL = L[i], rawR = R ? R[i] : L[i];
@@ -916,8 +841,6 @@ public:
             {
                 const float f = tracker.frequency(), c = tracker.confidence();
                 const bool ident = tracker.takeIdentified();                    // la note qui vient d'etre jouee, identifiee
-                // la note suivie est-elle encore lue nettement ? (sinon, en fin de note, on la laisse s'eteindre)
-                if (c > 0.6f && f > 19.0f && std::abs (std::log2 (f) - logFTarget) < 0.05f) sinceGood = 0;
                 const float lf = f > 1.0f ? std::log2 (f) : 0.0f;
                 const float jump = std::abs (lf - logFTarget);
                 if (f > 19.0f && f < 1650.0f && c > 0.44f && envFast > 0.0008f)
@@ -938,7 +861,7 @@ public:
                     if (candVotes >= need)
                     {
                         if (newNote || waitN > 0 || jump > 0.06f) { logF = lf; slope = lead = 0.0f; }   // la note change d un coup, sans glissement
-                        if (ident) { fEnv = 1.0f; noteMax = envFast; noteLvl = lvl; }                   // claquement de filtre sur la note jouee
+                        if (ident) { fEnv = 1.0f; noteMax = envFast; }                   // claquement de filtre sur la note jouee
 #ifdef SYN_DEBUG
                         if (std::abs (lf - logFTarget) > 0.5f) std::printf ("  SAUT %.1f -> %.1f Hz ident %d newNote %d waitN %d votes %d need %d busy %d\n", std::exp2 (logFTarget), f, (int) ident, (int) newNote, waitN, candVotes, need, (int) tracker.busy());
 #endif
@@ -972,47 +895,34 @@ public:
             lvlPeak = ax > lvlPeak ? ax + (lvlPeak - ax) * lvlAtkC : ax + (lvlPeak - ax) * lvlRelC;
             lvl += lvlSmC * (lvlPeak - lvl);
             const float lvlC = 0.75f * (1.0f - std::exp (-3.5f * lvl));          // ~2,6 x le niveau aux faibles niveaux, plafonne a 0,75
-            // porte avec hysteresis : la fin de note s'eteint proprement au lieu de crachoter autour du seuil
-            // bruit de fond (souffle, ronflette) mesure en continu : niveau plancher qui descend vite et ne remonte
-            // doucement (+3 dB/s) que lorsque le signal reste pres du plancher (jamais pendant une note tenue)
-            // plancher = plus bas niveau des 6 dernieres secondes (minimum par tranches de 50 ms)
-            nfBlockMin = std::min (nfBlockMin, lvl);
-            if (nfWarm > 0) { --nfWarm; nfBlockMin = 1.0f; }                   // demarrage : le lissage du niveau part de zero
-            if (++nfCount >= nfBlockLen)
+            // ---- NOISE GATE (potard GATE, facon NGATE en mode HARD) : detecteur de crete sur la guitare, seuil a hysteresis
+            // de 4 dB, maintien 50 ms, ouverture instantanee (0,3 ms), fermeture en fondu (120 ms) vers le silence complet
             {
-                nfCount = 0;
-                // seules les tranches stables (moins de 2 dB d'ecart sur 0,5 s) comptent : le bruit de fond est stable,
-                // une corde qui s'eteint perd au moins 7 dB en 0,5 s et ne doit pas etre prise pour du bruit
-                nfHist[(size_t) nfHPos] = nfBlockMin; nfHPos = (nfHPos + 1) % 10;
-                float hMin = 1.0f, hMax = 0.0f; for (float v : nfHist) { hMin = std::min (hMin, v); hMax = std::max (hMax, v); }
-                if (pickAge > nfStableN) nfQuiet = true;
-                // ... et seulement sans note lue nettement (une note tenue est stable elle aussi, mais elle a une hauteur)
-                if (hMin > 0.0f && hMax < 1.6f * hMin && nfQuiet && pickAge > nfStableN && (! gateOn || (sinceGood > nfStableN / 2 && hMax < 0.06f * noteLvl)))
-                { nfRing[(size_t) nfPos] = nfBlockMin; nfPos = (nfPos + 1) % kNfRing; }
-                nfBlockMin = 1.0f;
-                float mn = 1.0f; for (float v : nfRing) mn = std::min (mn, v);
-                noiseFloor = mn >= 1.0f ? 1.0e-4f : std::clamp (mn, 1.0e-6f, 0.05f);
+                const float dv = std::abs (ngHp2.hp (ngHp1.hp (x)));
+                ngEnv = dv > ngEnv ? dv : dv + (ngEnv - dv) * ngEnvRel;
+                ngThr = ngThrT + (ngThr - ngThrT) * ngThrC;
+                float tdb = 0.0f;
+                if (ngOff) { ngOpen = true; ngHold = ngHoldN; }
+                else
+                {
+                    const float envDb = 20.0f * std::log10 (ngEnv + 1.0e-9f);
+                    if (envDb > ngThr) { ngOpen = true; ngHold = ngHoldN; }
+                    else if (ngOpen && envDb < ngThr - 4.0f) { if (ngHold > 0) --ngHold; else ngOpen = false; }
+                    if (! ngOpen) tdb = -100.0f;
+                }
+                ngDb = tdb + (ngDb - tdb) * (tdb > ngDb ? ngAtkC : ngRelC);
+                ng = ngDb <= -99.0f ? 0.0f : std::pow (10.0f, 0.05f * ngDb);
             }
-            noteLvl = std::max (noteLvl * noteLvlK, lvl);
-            // seuils relatifs au bruit de fond et a la force de la note : la fin de note s'arrete avant de se noyer dans le
-            // bruit (plus de synthe qui suit le souffle ou la ronflette), quel que soit le niveau d'entree
-            noiseGate = std::max (0.0010f, 2.5f * std::min (noiseFloor, 0.1f * noteLvl));
-            gateOff = std::max (noiseGate, 0.02f * noteLvl);
-            const float gateOnThr = std::max ({ 0.0030f, 1.6f * gateOff });
-            if (sinceGood < (1 << 24)) ++sinceGood;
-            // fin de note : la corde n'est plus lue nettement depuis 60 ms et le niveau est deja tombe de 14 dB
-            const bool lost = sinceGood > lostN && lvl < 0.2f * noteLvl && ! tracker.busy();
-            if (! haveNote || lost) gateOn = false;
+            // porte du synthe avec hysteresis : la fin de note s'eteint proprement au lieu de crachoter autour du seuil ;
             // le synthe ne demarre (ou ne repart) que sur une attaque : un ronflement ou un souffle stable ne joue jamais
-            else if (! gateOn && pickAge < armN && lvl > gateOnThr && (holdN > 0 || lvl > 1.6f * gateOff)) gateOn = true;
-            else if (lvl < gateOff) gateOn = false;
-            // les 10 derniers dB avant le seuil : fondu progressif (fin de note naturelle, pas de coupure seche)
-            const float tailG = std::min (1.0f, std::max (0.0f, (lvl - gateOff) / (2.2f * gateOff)));
+            if (! haveNote || (! ngOpen && ngDb < -20.0f)) gateOn = false;
+            else if (! gateOn && pickAge < armN && (holdN > 0 || lvl > 0.0030f)) gateOn = true;
+            else if (lvl < 0.0014f) gateOn = false;
             // nouvelle attaque pendant qu'une note sonne : l'ancienne note se tait en ~5 ms (jamais sa hauteur sur la
             // nouvelle attaque), l'attaque de la guitare comble le temps d'identification, puis la nouvelle note part
             const bool swapping = strongPick && haveNote && curEng != 3 && tracker.busy();
             if (pickAge < 1 << 20) ++pickAge;
-            const float target = (gateOn && waitN == 0) ? lvlC * (swapping ? kDuck : 1.0f) * std::sqrt (tailG) : 0.0f;
+            const float target = (gateOn && waitN == 0) ? lvlC * (swapping ? kDuck : 1.0f) : 0.0f;
             amp = target > amp ? target + (amp - target) * atkC : target + (amp - target) * ((waitN > 0 || swapping) ? cutC : relC);
             fEnv *= fEnvC;
 
@@ -1072,16 +982,17 @@ public:
                 if (mmRaw > 1.0e-4f) { synL = synL * (1.0f - 0.30f * mmRaw) + 0.85f * mmRaw * wl; synR = synR * (1.0f - 0.30f * mmRaw) + 0.85f * mmRaw * wr; }
             }
             const float sm = sSynMix.next() * synOn;
-            float l = xl * (1.0f - sm) + synL * sm;
-            float r = xr * (1.0f - sm) + synR * sm;
-            // octaver : ajoute aux deux canaux, avant les effets (distorsion, ring, bitcrush, reverb)
+            const float gl = xl * ng, gr = xr * ng;                             // guitare apres le noise gate
+            float l = gl * (1.0f - sm) + synL * sm * ng;
+            float r = gr * (1.0f - sm) + synR * sm * ng;
+            // octaver polyphonique : ajoute aux deux canaux, avant les effets (distorsion, ring, bitcrush, reverb)
             {
                 const float og = octG.next(), o2 = sOct2.next() * og, o1 = sOct1.next() * og, ou = sOctU.next() * og;
-                // nouvelle attaque pendant qu'une note sonne : les octaves se taisent le temps d'identifier la note (jamais l'octave
-                // d'une autre corde) ; depuis le silence, les passages par zero suffisent pour demarrer
-                const bool busy = tracker.busy();
-                const float o = octaver.run (x, haveNote && ! busy ? std::exp2 (logFTarget) : 0.0f, o2, o1, ou, (busy && haveNote) || (haveNote && ! gateOn) || lvl < gateOff);
-                l += o; r += o;
+                if (octRun)
+                {
+                    const float o = 1.10f * o2 * octOut[0][(size_t) i] + 1.0f * o1 * octOut[1][(size_t) i] + 0.85f * ou * octOut[2][(size_t) i];
+                    l += o * ng; r += o * ng;
+                }
             }
 
             const float dg = sDist.next();
@@ -1107,8 +1018,8 @@ public:
             if (dOn > 0.0f && p.distPost) { const float yl = shape (l, dGain, dComp, p.distMode, 2), yr = shape (r, dGain, dComp, p.distMode, 3); l += (yl - l) * dOn; r += (yr - r) * dOn; }
 
             const float m = sMix.next(), go = sOut.next();
-            float ol = (xl * (1.0f - m) + l * m) * go;
-            float orr = (xr * (1.0f - m) + r * m) * go;
+            float ol = (gl * (1.0f - m) + l * m) * go;
+            float orr = (gr * (1.0f - m) + r * m) * go;
             // bypass : entree rendue telle quelle (apres le limiteur, qui ne s'applique qu'au son traite)
             // limiteur doux de securite : rien ne depasse 0 dBFS vers les plugins suivants (transparent sous -2 dBFS)
             ol = softLimit (ol); orr = softLimit (orr);
@@ -1415,15 +1326,16 @@ private:
     DcBlock synDc[2];
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
     bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
-    static constexpr int kNfRing = 120; std::array<float, kNfRing> nfRing {}; bool nfQuiet = false; int nfStableN = 24000;
-    int armN = 9600, pickWarm = 0; int nfPos = 0, nfCount = 0, nfBlockLen = 2400, nfWarm = 0, nfHPos = 0, sinceGood = 0, lostN = 2880; std::array<float, 10> nfHist {};
+    int armN = 9600, pickWarm = 0;
     bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440;
-    float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, nfBlockMin = 1.0f, noiseFloor = 1.0e-4f, nfDnC = 0.0001f, nfUpK = 1.0f, noteLvl = 0.0f, noteLvlK = 0.9999f, gateOff = 0.001f, noiseGate = 0.001f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
+    float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
 
     Smooth sMix, sSynMix, sIn, sOut, sDist, sModD, sModM, sRingHz, sRingM, sCrHz, sBits, sVerbMs, sVerbM, sActive;
     std::array<Smooth, 2> modOnG;
     std::array<Smooth, 3> voiceGain;
-public: Octaver octaver; private: Smooth octG, sOct2, sOct1, sOctU;
+public: octbank::OctaveEngine octBank; std::vector<float> octBuf; std::array<std::vector<float>, 4> octOut; bool octRun = false;
+    float ng = 1.0f, ngEnv = 0.0f, ngDb = 0.0f, ngThr = -60.0f, ngThrT = -60.0f; bool ngOpen = true, ngOff = false; int ngHold = 0; OnePole ngHp1, ngHp2;
+    private: Smooth octG, sOct2, sOct1, sOctU;
     OnFade onG[4];
     DcBlock dcPre[4]; OnePole lpPre[4];
     float crushPh = 0, crushHold[2] {}, ringPh = 0;

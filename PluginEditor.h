@@ -128,7 +128,7 @@ private:
     juce::String presetLine, statusLine;
     double statusUntil = 0;
     float statusAlpha = 0, drawnStatus = -1;
-    float ledIn = 0, ledOut = 0, fsLevel = 0, drawnLedIn = -1, drawnLedOut = -1, drawnFs = -1;
+    float ledIn = 0, ledOut = 0, fsLevel = 0, drawnLedIn = -1, drawnLedOut = -1, drawnFs = -1, ledGate = 0, drawnLedGate = -1;
     double clipUntil = 0;
     int hoverPreset = 0, glowPercent = 100;
     Hit pressedHit;

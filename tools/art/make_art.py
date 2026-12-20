@@ -326,7 +326,7 @@ _fd.rectangle([(pb[0] + 12) * AS, (pb[1] - 3) * AS, (pb[0] + 80) * AS, (pb[1] + 
 vec.alpha_composite(_fr)
 text('PRESET', 14, pb[0] + 46, pb[1], SILK, track=0.08)
 SAVE_C = (PRESET[0] + 400 + 28, PRESET[1] + 19); DEL_C = (SAVE_C[0] + 44, SAVE_C[1])
-MX = [MODC[3], MODC[4], MODC[5]]
+MX = [MODC[5] - 2 * 140.5, MODC[5] - 140.5, MODC[5]]   # GATE (645), INPUT, MIX, OUTPUT a equidistance (1.6.0)
 MKY = ty0 + 74; MKR = 27.0
 for x, s, lo, hi in zip(MX, ['INPUT', 'MIX', 'OUTPUT'], ['-24', '0', '-24'], ['+24', '100%', '+24']):
     text(s, 15, x, ty0 + 22, SILK, track=0.06); scale(x, MKY, MKR, lo, hi, SILK)

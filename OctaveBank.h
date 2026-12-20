@@ -17,7 +17,7 @@
 #include <algorithm>
 
 namespace synthetika { namespace octbank {
-constexpr int kVoices = 3;   // -2, -1, +1 (la voie +2 du moteur de FOG Z n'est pas calculee)
+constexpr int kVoices = 4;   // -2, -1, +1, synthe polyphonique (moteur POLY) a la place du +2 de FOG Z
 struct BankConfig
 {
     float q = 30.0f, bmin = 12.0f, spacing = 0.6f;   // band = max(bmin, f/q) ; step = spacing * band
@@ -57,6 +57,7 @@ public:
         stages = bankConfig().stages;
         rs (upr, 1.0f); rs (upi); rs (wr, 1.0f); rs (wi); rs (qr, 1.0f); rs (qi);
         rs (amp); rs (slow); rs (gate); rs (env, 1.0f); rs (retrig);
+        rs (spr, 1.0f); rs (spi); rs (avr, 1.0f); rs (avi); rs (fundT); rs (fundG); rs (nHarm); rs (fundNew); rs (fundCnt);
         rs (vU1); rs (vU2); rs (vD1); rs (vD2); rs (wUp1); rs (wUp2); rs (onsetHold); rs (nfl, 1.0e-6f);
 
         for (int k = 0; k < N; ++k)
@@ -72,7 +73,11 @@ public:
             // anti-alias: the shifted partial must stay below ~0.42 fs
             wUp1[(size_t) k] = taper (2.0f * fc, 0.36f * fs, 0.44f * fs);
             wUp2[(size_t) k] = taper (4.0f * fc, 0.36f * fs, 0.44f * fs);
+            nHarm[(size_t) k] = (float) std::clamp ((int) (0.42f * fs / fc), 1, 40);   // harmoniques de la scie sous ~0,42 fs
         }
+        avC = 1.0f - std::exp (-1.0f / (0.004f * fs));
+        fundUp = 1.0f - std::exp (-1.0f / (0.004f * fs));
+        fundDown = 1.0f - std::exp (-1.0f / (0.030f * fs));
         gateUp   = 1.0f - std::exp (-1.0f / (0.004f * fs));
         gateDown = 1.0f - std::exp (-1.0f / (0.006f * fs));
         slowCoef = 1.0f - std::exp (-1.0f / (0.060f * fs));
@@ -90,6 +95,7 @@ public:
             y1r[i] = y1i[i] = y2r[i] = y2i[i] = y3r[i] = y3i[i] = 0.0f;
             upr[i] = 1.0f; upi[i] = 0.0f; wr[i] = 1.0f; wi[i] = 0.0f; qr[i] = 1.0f; qi[i] = 0.0f;
             amp[i] = slow[i] = gate[i] = 0.0f; env[i] = 1.0f; retrig[i] = 0.0f; onsetHold[i] = 0.0f; nfl[i] = 1.0e-6f;
+            spr[i] = 1.0f; spi[i] = 0.0f; avr[i] = 1.0f; avi[i] = 0.0f; fundT[i] = fundG[i] = 0.0f; fundCnt[i] = 0.0f;
         }
     }
 
@@ -133,6 +139,19 @@ public:
                 const float dr = ur * upr[i] + ui * upi[i];
                 const float di = ui * upr[i] - ur * upi[i];
                 upr[i] = ur; upi[i] = ui;
+                // moteur POLY : phase propre de la bande (tourne avec le partiel, recalable sur la voisine) et
+                // rotation moyenne (frequence instantanee du partiel, lue par le classement des fondamentales)
+                {
+                    // l'oscillateur avance a la rotation MOYENNE (4 ms) et non instantanee : quand deux cordes ont des
+                    // partiels proches dans la meme bande, la phase brute bat ; multipliee par le rang de chaque
+                    // harmonique de la scie, ce battement devenait un souffle. Bends et vibrato restent suivis.
+                    avr[i] += avC * (dr - avr[i]); avi[i] += avC * (di - avi[i]);
+                    const float an = 1.0f / std::sqrt (avr[i] * avr[i] + avi[i] * avi[i] + 1.0e-20f);
+                    const float rr = avr[i] * an, ri = avi[i] * an;
+                    const float nsr = spr[i] * rr - spi[i] * ri, nsi = spr[i] * ri + spi[i] * rr;
+                    const float gs = 1.5f - 0.5f * (nsr * nsr + nsi * nsi);
+                    spr[i] = nsr * gs; spi[i] = nsi * gs;
+                }
 
                 // half rotation  h = sqrt(d)  (d is close to 1 -> principal root is the right one)
                 float hr = 1.0f + dr, hi = di;
@@ -190,6 +209,7 @@ public:
                         }
                         else if (d0 < 0.0f) { qr[i] = -qr[i]; qi[i] = -qi[i]; }
                         vD1[i] = wr[i]; vD2[i] = qr[i];
+                        if (fundG[i] < 1.0e-6f) { spr[i] = spr[j]; spi[i] = spi[j]; }   // relais sans saut de phase
                     }
                 }
 
@@ -211,6 +231,23 @@ public:
                 }
                 else env[i] = 1.0f;
 
+                // moteur POLY : chaque fondamentale (une par corde qui sonne) donne une scie calee sur la phase de
+                // sa corde : polyphonique, sans detection de note, bends et vibrato exacts
+                fundG[i] += (fundT[i] - fundG[i]) * (fundT[i] > fundG[i] ? fundUp : fundDown);
+                if (fundG[i] > 1.0e-6f)
+                {
+                    const int nh = (int) nHarm[i];
+                    float pr2 = spr[i], pi2 = spi[i], saw = 0.0f;
+                    for (int h = 1; h <= nh; ++h)
+                    {
+                        const float x = juce_pi_f * (float) h / (float) (nh + 1);
+                        const float lz = std::sin (x) / x;                    // Lanczos : pas de crepitement de Gibbs
+                        saw += pi2 * lz / (float) h;
+                        const float t = pr2 * spr[i] - pi2 * spi[i]; pi2 = pr2 * spi[i] + pi2 * spr[i]; pr2 = t;
+                    }
+                    sP2 += fundG[i] * saw * owned[i];
+                }
+
                 const float e = env[i];
                 const float A = gate[i] * (useAttack ? e * std::sqrt (e) : 1.0f) * a * 2.25f * owned[i];   // swell curve env^1.5: slow start, firm finish
                 if (A <= 0.0f) continue;
@@ -223,6 +260,50 @@ public:
     }
 
     int getNumBands() const { return N; }
+    // lecture / ecriture pour le classement des fondamentales (moteur POLY)
+    int  size() const { return N; }
+    bool isPeak (int k) const { return owned[(size_t) k] > 0.5f && gate[(size_t) k] > 0.5f && amp[(size_t) k] > 1.0e-4f; }
+    float ampOf (int k) const { return amp[(size_t) k]; }
+    float freqOf (int k) const
+    {
+        const float r = avr[(size_t) k], im = avi[(size_t) k];
+        if (r * r + im * im < 0.25f) return centres[(size_t) k];
+        return std::abs (std::atan2 (im, r)) * fs / (2.0f * juce_pi_f);
+    }
+    void setFund (int k, float g) { fundT[(size_t) k] = g; }
+    float growthOf (int k) const { return amp[(size_t) k] / (slow[(size_t) k] + 1.0e-6f); }
+    bool wasRoot (int k) const
+    {
+        const size_t i = (size_t) k;
+        return fundCnt[i] > 0.0f || (k > 0 && fundCnt[i - 1] > 0.0f) || (k < N - 1 && fundCnt[i + 1] > 0.0f);
+    }
+    float centreOf (int k) const { return centres[(size_t) k]; }
+    bool ownedBand (int k) const { return owned[(size_t) k] > 0.5f; }
+    int nearest (float f) const
+    {
+        const auto it = std::lower_bound (centres.begin(), centres.end(), f);
+        int k = (int) (it - centres.begin());
+        if (k >= N) return N - 1;
+        if (k > 0 && f - centres[(size_t) k - 1] < centres[(size_t) k] - f) --k;
+        return k;
+    }
+    void beginFund() { std::fill (fundNew.begin(), fundNew.end(), -1.0f); }
+    void markFund (int k, float g) { fundNew[(size_t) k] = g; }
+    void endFund()
+    {
+        for (int k = 0; k < N; ++k)
+        {
+            const size_t i = (size_t) k;
+            if (fundNew[i] >= 0.0f)
+            {
+                // une note qui passe a la bande voisine (bend, slide) garde son anciennete : pas de nouveau delai
+                const float prev = std::max (fundCnt[i], std::max (k > 0 ? fundCnt[i - 1] : 0.0f, k < N - 1 ? fundCnt[i + 1] : 0.0f));
+                fundCnt[i] = std::min (8.0f, (fundCnt[i] > 0.0f ? fundCnt[i] : prev) + 1.0f);
+                fundT[i] = fundCnt[i] >= 2.0f ? fundNew[i] : 0.0f;
+            }
+            else { fundCnt[i] = 0.0f; fundT[i] = 0.0f; }
+        }
+    }
 
 private:
     static constexpr float juce_pi_f = 3.14159265358979f;
@@ -239,6 +320,8 @@ private:
     std::vector<float> pr, pi, cg, y1r, y1i, y2r, y2i, y3r, y3i, upr, upi, wr, wi, qr, qi;
     int stages = 2;
     std::vector<float> amp, slow, gate, env, retrig, vU1, vU2, vD1, vD2, wUp1, wUp2, onsetHold, nfl;
+    std::vector<float> spr, spi, avr, avi, fundT, fundG, nHarm, fundNew, fundCnt;
+    float avC = 0.01f, fundUp = 0.01f, fundDown = 0.01f;
     float nfFall = 0.001f, nfRise = 1.0f;
     float gateUp = 0.01f, gateDown = 0.01f, slowCoef = 0.001f, duckStep = 0.01f;
 };
@@ -329,8 +412,8 @@ public:
             if (++ophase >= D) ophase = 0;
         }
     }
-private:
     OctaveBank bank;
+private:
     int D = 1, phase = 0, hp = 0, ophase = 0, ohp = 0;
     std::vector<float> taps, hin, lowIn;
     std::vector<float> hout[4], lowOut[4];
@@ -362,8 +445,8 @@ public:
     // out[0..3] = -2, -1, +1, +2   (overwritten)
     void process (const float* in, int n, float attackSec, float* const* out)
     {
-        const int cap = (int) scratch[0].size() - 8;
-        if (n > cap)                                                         // bloc plus grand que prevu : en plusieurs fois
+        const int cap = std::min (64, (int) scratch[0].size() - 8);         // classement des fondamentales toutes les 64 ech.
+        if (n > cap)                                                         // bloc plus grand : en plusieurs fois
         {
             for (int s = 0; s < n; s += cap)
             {
@@ -373,6 +456,8 @@ public:
             }
             return;
         }
+        if (polyOn) classify(); else if (polyWas) clearFund();
+        polyWas = polyOn;
         float* sc[4] = { scratch[0].data(), scratch[1].data(), scratch[2].data(), scratch[3].data() };
         float* ho[4] = { hiOut[0].data(), hiOut[1].data(), hiOut[2].data(), hiOut[3].data() };
         for (int v = 0; v < kVoices; ++v) { std::fill (out[v], out[v] + n, 0.0f); std::fill (ho[v], ho[v] + n, 0.0f); }
@@ -391,7 +476,70 @@ public:
             if (++dp >= L) dp = 0;
         }
     }
+    bool polyOn = false;
+
 private:
+    // moteur POLY : parmi les pics du spectre (toutes cordes confondues), un pic est l'harmonique d'un pic plus grave
+    // si son rapport de frequence est entier (2 a 16, a 2,5 % pres, inharmonicite des cordes comprise) et que ce pic
+    // plus grave n'est pas negligeable ; sinon c'est la fondamentale d'une note. Chaque note recoit l'energie de
+    // tous ses harmoniques (fondamentale faible des cordes graves : la note garde son niveau).
+    struct Pk { float f, a; int bank, k, root; float grow; bool was; };
+    void classify()
+    {
+        pk.clear();
+        DecimatedBank* bk[2] = { &low, &high };
+        float maxA = 0.0f;
+        for (int b = 0; b < 2; ++b)
+        {
+            auto& B = bk[b]->bank;
+            for (int k = 0; k < B.size(); ++k)
+                if (B.isPeak (k)) { pk.push_back ({ B.freqOf (k), B.ampOf (k), b, k, -1, B.growthOf (k), B.wasRoot (k) }); maxA = std::max (maxA, B.ampOf (k)); }
+        }
+        // partiels faibles (plus de 34 dB sous le plus fort) : ni notes, ni energie (souffle, residus d'attaque)
+        pk.erase (std::remove_if (pk.begin(), pk.end(), [maxA] (const Pk& x) { return x.a < 0.02f * maxA; }), pk.end());
+        std::sort (pk.begin(), pk.end(), [] (const Pk& x, const Pk& y) { return x.f < y.f; });
+        const int P = (int) pk.size();
+        en.assign ((size_t) P, 0.0f);
+        for (int p = 0; p < P; ++p)
+        {
+            int best = -1; float bestA = 0.0f;
+            for (int q = 0; q < p; ++q)
+            {
+                if (pk[(size_t) q].root != q) continue;                    // seulement les fondamentales deja trouvees
+                const float r = pk[(size_t) p].f / std::max (1.0f, pk[(size_t) q].f);
+                const float n = std::round (r);
+                if (n < 2.0f || n > 24.0f || std::abs (r / n - 1.0f) > 0.025f) continue;
+                if (pk[(size_t) q].a < 0.015f * pk[(size_t) p].a) continue;
+                // une note deja installee le reste tant qu'elle sonne (pas de va-et-vient entre note et harmonique), sauf
+                // si la frequence plus grave est elle-meme en train d'arriver (fondamentale lente d'une corde tres grave)
+                if (pk[(size_t) p].was && pk[(size_t) q].grow < 1.3f && n > 2.0f) continue;   // l'octave se fond toujours
+                // ce partiel vient d'apparaitre alors que la note grave ne bouge pas : c'est une nouvelle corde (quinte,
+                // octave jouee par-dessus une corde grave qui sonne), pas un harmonique
+                if (pk[(size_t) p].grow > 1.7f && pk[(size_t) q].grow < 1.25f) continue;
+                if (pk[(size_t) q].a > bestA) { bestA = pk[(size_t) q].a; best = q; }
+            }
+            // au-dessus de 1,4 kHz (plus haut que la plus haute note d'une guitare) un pic n'est jamais une note
+            if (best < 0 && pk[(size_t) p].f > 1400.0f) { pk[(size_t) p].root = -2; continue; }
+            pk[(size_t) p].root = best < 0 ? p : best;
+            const float a = pk[(size_t) p].a;
+            en[(size_t) pk[(size_t) p].root] += a * a;
+        }
+        // polyphonie : les 6 notes les plus fortes (une par corde) ; une note doit etre confirmee 2 fois de suite (2,7 ms)
+        // avant de parler : aucune note fantome sur le clic d'une attaque
+        roots.clear();
+        for (int p = 0; p < P; ++p) if (pk[(size_t) p].root == p) roots.push_back (p);
+        std::sort (roots.begin(), roots.end(), [this] (int x, int y) { return en[(size_t) x] > en[(size_t) y]; });
+        if (roots.size() > 6) roots.resize (6);
+        for (int b = 0; b < 2; ++b) bk[b]->bank.beginFund();
+        for (int p : roots) bk[pk[(size_t) p].bank]->bank.markFund (pk[(size_t) p].k, std::sqrt (en[(size_t) p]));
+        for (int b = 0; b < 2; ++b) bk[b]->bank.endFund();
+    }
+    void clearFund()
+    {
+        DecimatedBank* bk[2] = { &low, &high };
+        for (int b = 0; b < 2; ++b) { auto& B = bk[b]->bank; B.beginFund(); B.endFund(); }
+    }
+    std::vector<Pk> pk; std::vector<float> en; std::vector<int> roots; bool polyWas = false;
     DecimatedBank low, high;
     int comp = 0, dp = 0;
     std::vector<float> delay[4], scratch[4], hiOut[4];

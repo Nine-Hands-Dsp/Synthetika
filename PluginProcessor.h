@@ -22,6 +22,7 @@ struct SynthPreset
     bool verbOn; float verbTime, verbMix;
     int order;
     bool octOn = false; float oct2 = 0.0f, oct1 = 70.0f, octUp = 0.0f;   // octaver : niveaux -2 / -1 / +1 (%)
+    bool ringTrack = false;                                              // Ring Mod : porteuse = note jouee x rapport
 };
 
 class SynthetikaProcessor : public juce::AudioProcessor, private juce::Timer
@@ -77,7 +78,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 31;
+    static constexpr int numLearn = 32;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];
@@ -116,6 +117,6 @@ private:
     juce::CriticalSection nameLock;
     void setName (const juce::String& n, int factory) { { const juce::ScopedLock sl (nameLock); currentName = n; } factoryIndex = factory; modified = false; ++presetCounter; }
 
-    std::atomic<float>* raw[32] {};
+    std::atomic<float>* raw[40] {};   // >= nombre d'identifiants de rawIds (33 en 1.8.0)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SynthetikaProcessor)
 };

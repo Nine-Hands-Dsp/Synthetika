@@ -15,7 +15,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = sys.argv[1]
 OUT = sys.argv[2]
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 TMP = os.path.join(os.path.dirname(os.path.abspath(OUT)), "_notice_tmp"); os.makedirs(TMP, exist_ok=True)
 ASSETS = os.path.join(ROOT, "tools", "manual_assets")
 FONTS = os.path.join(ASSETS, "fonts")
@@ -116,13 +116,16 @@ FACTORY = [
     ("Sub Octaver", "synthé coupé", "Octaver −2 35 %, −1 80 %", "Guitare + octave et double octave en dessous : énorme en riffs graves, ample sur les accords."),
     ("Octave Fuzz", "synthé coupé", "Octaver −1 45 %, +1 75 %, Drive Hard 55 % (pré + post)", "Fuzz octave façon Octavia : octave haute qui crie, un peu de grave dessous."),
     ("Deep + Sub", "Deep", "Synth Mix 85 %, Octaver −2 40 %, −1 60 %", "La basse Deep doublée par les sous-octaves de la guitare : mur de graves."),
+    ("Poly Synth", "Poly", "Modulation 30 / 45 %, Reverb 300 ms / 15 %", "Synthé polyphonique tiré des cordes : accords et arpèges laissés sonner."),
+    ("Poly Pad", "Poly", "Synth Mix 85 %, Modulation 70 / 75 %, Reverb 750 ms / 28 %", "Nappe polyphonique large sous la guitare."),
+    ("Tracked Bells", "Solo", "Ring Mod TRACK x2,5 / 55 %, Modulation 20 / 40 %, Reverb 420 ms / 20 %", "Cloches qui restent dans la tonalité : le Ring Mod suit la note."),
 ]
 
 W = A4[0] - 36 * mm
 def story():
     f = [NextPageTemplate("p"), Spacer(1, 1), PageBreak()]
     f.append(P("1. Présentation", "h1"))
-    f.append(P("<b>Synthetika</b> transforme la guitare en synthétiseur, sans micro MIDI : le plugin suit la note jouée et la fait chanter par l'un de ses <b>cinq moteurs</b> (Deep, Vintage, Solo, Strings, Harmony), puis la façonne avec une chaîne d'effets complète : Distortion, Modulation, Ring Mod, Bitcrush et Gated Reverb. Un <b>Octaver</b> indépendant (octave −2, −1 et +1) ajoute des octaves tirées directement de la guitare."))
+    f.append(P("<b>Synthetika</b> transforme la guitare en synthétiseur, sans micro MIDI : le plugin suit la note jouée et la fait chanter par l'un de ses <b>six moteurs</b> (Deep, Vintage, Solo, Strings, Harmony et Poly, polyphonique), puis la façonne avec une chaîne d'effets complète : Distortion, Modulation, Ring Mod, Bitcrush et Gated Reverb. Un <b>Octaver</b> indépendant (octave −2, −1 et +1) ajoute des octaves tirées directement de la guitare."))
     f.append(P("Il s', développé avec le guitariste et producteur de Los Angeles : même disposition de façade, mêmes commandes, mêmes plages. Les timbres ont été calés sur des extraits : la basse <b>Deep</b> reprend son onde quasi carrée (fondamentale forte, harmoniques impairs dominants, pas de sous-octave) et <b>Harmony</b> part de la quinte et de l'octave entendues dans ses sons."))
     f.append(P("Synthetika est <b>monophonique</b> : il suit une note à la fois. Jouez des notes seules, étouffez les cordes inutiles : les bends, slides et vibratos passent au synthé sans palier."))
     f.append(P("2. Installation", "h1"))
@@ -143,11 +146,11 @@ def story():
             ["4", "INPUT", "−24 à +24 dB : niveau de la guitare qui entre"], ["5", "MIX", "0 à 100 % : guitare sèche / chaîne traitée"],
             ["6", "OUTPUT", "−24 à +24 dB : niveau final"], ["7", "LED d'entrée", "verte : signal reçu (plus elle brille, plus il est fort)"],
             ["8", "LED d'écrêtage", "rouge : la sortie dépasse 0 dBFS (baisser OUTPUT)"],
-            ["9", "MIX du synthé", "0 à 100 % : guitare / synthé avant les effets"], ["10", "ENGINE SELECT", "les 5 moteurs (touche enfoncée = moteur choisi)"],
+            ["9", "MIX du synthé", "0 à 100 % : guitare / synthé avant les effets"], ["10", "ENGINE SELECT", "les 6 moteurs (touche enfoncée = moteur choisi)"],
             ["11", "INTERVAL 1 / 2", "voix ajoutées du moteur Harmony, −24 à +24 demi-tons"], ["12", "ON (synthé)", "allume / coupe le synthé"],
             ["13", "GAIN", "quantité de distorsion"], ["14", "MODE", "Soft, Hard, Rich, Wavefold"], ["15", "PRE / POST", "place de la distorsion dans la chaîne"],
             ["16", "MODULATION", "DEPTH et MIX : chorus stéréo BBD du synthé"], ["17", "Poignées à six points", "glisser pour changer l'ordre Bitcrush / Ring Mod / Gated Reverb"],
-            ["18", "BITCRUSH", "CRUSH (44,1 kHz &gt; 441 Hz) et RESOLUTION (24 &gt; 1 bit)"], ["19", "RING MOD", "FREQ (20 Hz – 5 kHz) et MIX"],
+            ["18", "BITCRUSH", "CRUSH (44,1 kHz &gt; 441 Hz) et RESOLUTION (24 &gt; 1 bit)"], ["19", "RING MOD", "FREQ (20 Hz – 5 kHz, ou rapport à la note en TRACK), TRACK et MIX"],
             ["20", "GATED REVERB", "TIME (0 – 1000 ms) et MIX"], ["21", "ON (modules)", "allume / coupe chaque module, réglages conservés"],
             ["22", "Footswitch BYPASS", "effet / bypass ; anneau rose allumé = effet actif"], ["23", "Arc-en-ciel", "s'allume quand la pédale est active, s'éteint en bypass"],
             ["24", "OCTAVER", "niveaux −2 OCT, −1 OCT et +1 OCT (0 à 100 %)"], ["25", "ON (octaver)", "allume / coupe l'octaver, réglages conservés"],
@@ -166,6 +169,7 @@ def story():
                        "<b>SOLO</b> : impulsion à largeur modulée + scie, filtre résonant et saturation, attaque immédiate et sustain allongé : lead qui chante et tranche.",
                        "<b>STRINGS</b> : ensemble de trois scies au désaccord animé et une octave, passé dans un ensemble stéréo façon string machine (Solina, ARP) : nappe large et mouvante, attaque lente, sustain allongé et relâchement long.",
                        "<b>HARMONY</b> : la note jouée plus une ou deux voix (scie + carré) à des intervalles réglables.",
+                       "<b>POLY</b> : synthé polyphonique, construit directement depuis les cordes par le banc de filtres de l'Octaver, sans reconnaître de note : chaque corde qui sonne (6 au plus) reçoit sa propre dent de scie, calée sur sa phase. Accords, arpèges laissés sonner et notes très graves sans fausse note, bends et vibrato exacts, son présent dès l'attaque ; filtre commun qui s'ouvre avec le jeu. Une note jouée à l'octave d'une corde qui sonne déjà se fond dans celle-ci.",
                        "Chaque voix dérive très lentement (±2 cents), comme un oscillateur analogique : jamais deux notes rigoureusement identiques.",
                        "Le claquement de filtre de chaque note suit la force de l'attaque, comme la vélocité d'un clavier : une note effleurée s'ouvre peu, une attaque franche claque."], "tip") + [
                        P("INTERVAL 1 / 2", "h2"),
@@ -176,7 +180,7 @@ def story():
                   "Attaque instantanée: sur un vrai coup de médiator, pendant le temps d'identifier la note, le son vient directement de la corde transformée en onde de synthé (fondamentale isolée, mise au carré, filtrée comme le moteur choisi), avec un peu du clic du médiator : un son de synthé dès la première milliseconde, même sur les notes les plus graves, qui se fond dans l'oscillateur dès que la hauteur est connue ; la note qui sonnait baisse légèrement (3 dB) pendant ce temps. Un effleurement, un frottement ou une main posée sur les cordes ne coupe jamais le son (sauf Strings, qui garde sa montée lente).",
                   "Bends, vibratos, slides et legato (hammer-on, pull-off) sont suivis en continu, analyse toutes les 1,5 ms ; quand la hauteur file régulièrement (slide, vibrato), le synthé anticipe le retard d'analyse et suit le doigt ; un saut d'octave parasite est filtré.",
                   "Signal trop faible : montez INPUT.",
-                  "Arpèges laissés sonner : à chaque attaque, la note jouée est identifiée en comparant le son juste après et juste avant ; les cordes qui sonnent encore ne la troublent pas. Sur un accord plaqué, le synthé ne suit qu'une note.",
+                  "Arpèges laissés sonner : à chaque attaque, la note jouée est identifiée en comparant le son juste après et juste avant ; les cordes qui sonnent encore ne la troublent pas. Sur un accord plaqué, les moteurs mono ne suivent qu'une note : prenez <b>POLY</b> pour les accords.",
                   "Le volume suit votre jeu avec une compression douce et un limiteur doux garde la sortie sous 0 dBFS. Le synthé ne démarre que sur une attaque : un souffle ou une ronflette ne fait jamais jouer de note."], "tip")
     f.append(P("GATE (noise gate)", "h2"))
     f.append(P("Noise gate intégré, façon NGATE : quand la guitare passe sous le seuil, il coupe la guitare, le synthé et l'octaver, ce qui évite que le synthé continue sur le souffle ou la ronflette en fin de note. Tournez le potard <b>GATE</b> vers la droite jusqu'à ce que le bruit disparaisse quand vous ne jouez pas, sans couper la fin de vos notes tenues : au minimum il est sur <b>OFF</b>, puis le seuil va de −90 à −20 dB (−60 dB par défaut). Il s'ouvre instantanément à l'attaque, se referme en fondu (120 ms, maintien 50 ms) et agit avant les effets : les queues de la Gated Reverb restent naturelles. La LED verte sous le potard s'allume quand le son passe. Le GATE ne change pas avec les presets : c'est le réglage de votre guitare et de votre chaîne."))
@@ -192,7 +196,7 @@ def story():
                       img(dist_img, 30 * mm)]], colWidths=[W - 34 * mm, 34 * mm], style=[("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
     for h, x in [("Modulation", "Vrai chorus stéréo, CE-2) sur le synthé : deux lignes de retard modulées en opposition gauche / droite, grave gardé au centre, couleur analogique douce, plus deux voix légèrement désaccordées (jusqu'à ±14 cents, animées lentement). <b>DEPTH</b> règle la profondeur et la vitesse du chorus, <b>MIX</b> sa quantité. N'agit que si le synthé est allumé ; en mono, les deux côtés sont additionnés."),
                  ("Octaver", "Octaver <b>polyphonique</b>, indépendant du synthé et du mode Harmony : <b>−1 OCT</b> et <b>−2 OCT</b> ajoutent une et deux octaves en dessous, <b>+1 OCT</b> une octave au-dessus ; <b>ON</b> l'allume. La guitare est découpée en environ 150 bandes étroites (de 24 Hz à 2,6 kHz) et chaque partiel de chaque corde est transposé : il n'attend pas que la note soit reconnue, démarre en quelques millisecondes, suit les accords, les arpèges laissés sonner, les slides et les notes les plus graves (Si0), et garde le timbre de la guitare. Dans le grave, la sous-octave reste audible même sous 30 Hz, portée par ses harmoniques. Les octaves s'ajoutent au son (guitare et synthé) avant les effets ; la distorsion après l'octaver donne la fuzz octave (preset <i>Octave Fuzz</i>)."),
-                 ("Ring Mod", "<b>FREQ</b> (20 Hz – 5 kHz) règle la porteuse ; <b>MIX</b> mélange le signal modulé au signal qui entre dans le module. Bas : trémolo granuleux ; haut : cloches et métal."),
+                 ("Ring Mod", "<b>FREQ</b> (20 Hz – 5 kHz) règle la porteuse ; <b>MIX</b> mélange le signal modulé au signal qui entre dans le module. Bas : trémolo granuleux ; haut : cloches et métal. <b>TRACK</b> (interrupteur sous FREQ) : la porteuse suit la note jouée et FREQ choisit le rapport à la note (×0,25, 0,5, 0,75, 1, 1,25, 1,5, 2, 2,5, 3 ou 4, affiché dans la ligne d'état) : le Ring Mod reste toujours dans la tonalité (×1,5 : quinte et octave basse ; ×2 : octaves)."),
                  ("Bitcrush", "<b>CRUSH</b> réduit la fréquence d'échantillonnage de 44,1 kHz (propre) à 441 Hz (repliement, grain) ; <b>RESOLUTION</b> réduit la précision de 24 bits (propre) à 1 bit. Dans une session à 48 ou 96 kHz, le plafond reste 44,1 kHz : CRUSH à fond à gauche laisse alors le son parfaitement intact."),
                  ("Gated Reverb", "Réverbe non linéaire façon années 80 : les réflexions montent vite, restent pleines puis <b>s'arrêtent net</b>. <b>TIME</b> (0 – 1000 ms) règle la durée de la bouffée (à 0, une très courte bouffée reste audible), <b>MIX</b> la dose. Les motifs diffèrent à gauche et à droite (largeur stéréo), une légère modulation fait vivre les réflexions et des filtres gardent le son clair. Les queues des notes successives se chevauchent ; couper le module coupe la réverbe tout de suite en gardant les réglages."),
                  ("Ordre des effets", "Glissez la poignée à six points d'un titre (Bitcrush, Ring Mod, Gated Reverb) vers une autre place : les colonnes changent de place et le son suit l'ordre affiché, de gauche à droite. Aussi dans clic droit &gt; <b>Effect order</b>. Changer l'ordre change ce que chaque effet reçoit (une réverbe avant le bitcrush est elle-même écrasée, par exemple).")]:
@@ -202,7 +206,7 @@ def story():
     f += bullets(["<b>BYPASS</b> : clic sur le footswitch (fondu de 15 ms sans clic). L'anneau rose dans la gorge et l'arc-en-ciel s'allument quand Synthetika est actif ; leur halo se règle dans clic droit &gt; <b>Glow</b> (25, 50, 75 ou 100 %).",
                   "<b>MIDI Learn</b> : aucune commande n'a de CC par défaut. Clic droit sur un potard, une touche, un interrupteur ou le footswitch &gt; <b>MIDI Learn</b>, puis bougez la pédale d'expression ou appuyez sur le bouton MIDI ; la barre confirme (ex. <i>SYNTH MIX = CC 11</i>). <b>Clear MIDI</b> retire une assignation, clic droit &gt; MIDI &gt; <b>Clear all MIDI assignments</b> les retire toutes.",
                   "Pédale d'expression sans saccades (rampe entre deux messages, course de la pédale apprise, zones mortes aux butées, CC 14 bits accepté). Footswitch MIDI à accrochage (127 / 0) ou momentané : clic droit &gt; Settings.",
-                  "<b>Program Change</b> 1 à 17 : charge les presets d'usine. Tous les paramètres sont automatisables dans le DAW.",
+                  "<b>Program Change</b> 1 à 20 : charge les presets d'usine. Tous les paramètres sont automatisables dans le DAW.",
                   "<b>Fenêtre</b> : s'ouvre à « 60 % » (hauteur de Ring Think) et ne peut jamais être plus petite ; clic droit &gt; <b>Plugin size</b> : 60 / 75 / 100 %, <b>Default size (new windows)</b> pour la taille d'ouverture de toutes les fenêtres ; tirer le coin agrandit jusqu'à 150 % (proportions conservées).",
                   "<b>Ligne d'état</b> : dès qu'un réglage bouge, la pastille de presets affiche la valeur en direct (ex. <i>REVERB TIME 380 MS</i>) puis revient au preset 2,5 s plus tard ; un clic la fait revenir tout de suite."])
     f.append(P("8. Presets", "h1"))
@@ -210,22 +214,23 @@ def story():
     rows = [["N°", "Preset", "Moteur", "Effets", "Description"]]
     for i, (n, e, fx, d) in enumerate(FACTORY): rows.append([str(i + 1), "<b>" + n + "</b>", e, fx, d])
     f.append(table(rows, [7 * mm, 27 * mm, 25 * mm, 55 * mm, W - 114 * mm], small=True))
-    f.append(P("Les presets utilisateur sont des fichiers <i>.preset</i> à partager ou à copier entre ordinateurs : <i>%APPDATA%\\Nine Hands DSP\\Synthetika\\User Presets</i> (Windows), <i>~/Library/Application Support/Nine Hands DSP/Synthetika/User Presets</i> (macOS). Ils gardent moteur et intervalles, ordre des effets, interrupteurs, PRE / POST et mode, tous les potards sauf GATE, MIX du synthé, INPUT, OUTPUT et MIX global."))
+    f.append(P("Les presets utilisateur sont des fichiers <i>.preset</i> à partager ou à copier entre ordinateurs : <i>%APPDATA%\\Nine Hands DSP\\Synthetika\\User Presets</i> (Windows), <i>~/Library/Application Support/Nine Hands DSP/Synthetika/User Presets</i> (macOS). Ils gardent moteur et intervalles, ordre des effets, interrupteurs (TRACK compris), PRE / POST et mode, l'Octaver, tous les potards sauf GATE, MIX du synthé, INPUT, OUTPUT et MIX global."))
     f.append(P("9. Conseils d'utilisation", "h1"))
     f += bullets(["Dans Reaper, placez Synthetika sur la piste guitare <b>avant</b> Ampire et Impulse ; pour un son de synthé pur, contournez l'ampli ou utilisez une capture propre.",
                   "Utilisez le buffer le plus bas qui reste stable : la détection prend environ 15 ms sur une guitare (l'attaque du médiator comble ce temps), la carte son et les autres plugins en ajoutent.",
                   "Octaver : −1 OCT seul donne la basse doublée, −2 OCT ajoute le sub ; il marche aussi sur les accords (son d'orgue avec +1 OCT). Sur une 7 ou 8 cordes, gardez −2 OCT modéré : il descend très bas.",
                   "GATE : réglez-le une fois pour votre guitare, au plus bas qui fait disparaître le bruit entre les phrases ; inutile d'ajouter un noise gate après Synthetika.",
                   "Sur une 7 ou 8 cordes ou une basse, Deep et Vintage donnent une basse énorme ; gardez une attaque franche sur les cordes graves.",
+                  "Accords et arpèges graves très rapides (cordes qui sonnent ensemble) : passez en <b>POLY</b>, qui ne peut pas se tromper de note ; gardez les moteurs mono pour les lignes en notes seules.",
                   "Pour doubler la guitare : MIX du synthé vers 50 % (preset <i>Guitar + Synth</i>), puis un peu de Modulation pour l'élargir.",
                   "Les octaves d'Harmony (−12, +12) sonnent bien sur tout le manche ; la quinte (+7) est la signature."], "tip")
     tech = [["Format", "VST3 (Windows 64 bits, macOS universel Apple Silicon + Intel)"], ["Canaux", "entrée mono ou stéréo, sortie stéréo (ou mono)"],
             ["Suivi", "monophonique, YIN décimé à fenêtre adaptée + affinage à pleine résolution, de 20 Hz à 1,6 kHz, analyse toutes les 1,5 ms ; détection d'attaque et identification de la note jouée parmi les cordes qui sonnent ; nouvelle note ≈ 15 ms (plus dans le grave), attaque du médiator transmise pendant l'identification"],
-            ["Moteurs", "Deep, Vintage, Solo, Strings, Harmony (2 intervalles −24 à +24, le 2e coupable)"],
+            ["Moteurs", "Deep, Vintage, Solo, Strings, Harmony (2 intervalles −24 à +24, le 2e coupable), Poly (polyphonique, 6 notes, sans suivi)"],
             ["Effets", "Octaver polyphonique −2 / −1 / +1 (≈ 150 bandes, 2,7 ms de latence) · Distortion 4 modes pré / post suréchantillonnée x4 (anti-repliement) avec filtres d'avant et d'après écrêtage · Modulation chorus stéréo BBD · Ring Mod 20 Hz – 5 kHz · Bitcrush 44,1 kHz – 441 Hz, 24 – 1 bit · Gated Reverb 0 – 1000 ms ; ordre réglable"],
             ["Noise gate", "GATE : OFF ou seuil −90 à −20 dBFS, ouverture 0,3 ms, hystérésis 4 dB, maintien 50 ms, fermeture 120 ms, avant les effets"],
-            ["Presets", "17 d'usine, presets utilisateur en fichiers .preset"],
-            ["MIDI", "MIDI Learn sur les 31 commandes (rien d'assigné par défaut), Program Change 1-17"],
+            ["Presets", "20 d'usine, presets utilisateur en fichiers .preset"],
+            ["MIDI", "MIDI Learn sur les 32 commandes (rien d'assigné par défaut), Program Change 1-20"],
             ["Fenêtre", "60 % (taille minimale) / 75 % / 100 %, jusqu'à 150 % au coin ; Glow 25 à 100 % ; anti-gel v2 sous Windows"]]
     f.append(KeepTogether([P("10. Caractéristiques techniques", "h1"), table(tech, [26 * mm, W - 26 * mm], header=False, small=True)]))
     return f

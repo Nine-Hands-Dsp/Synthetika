@@ -641,7 +641,7 @@ struct Params
     bool  synthOn = true; float synthMix = 1; int engine = 0; int int1 = 7; int int2 = 12; bool int2On = true;
     bool  distOn = false; float distGain = 0.4f; int distMode = 0; bool distPre = true, distPost = false;
     bool  modOn = false; float modDepth = 0.3f, modMix = 0.5f;
-    bool  ringOn = false; float ringHz = 440, ringMix = 0.5f;
+    bool  ringOn = false; float ringHz = 440, ringMix = 0.5f; bool ringTrack = false;   // TRACK : porteuse = note jouee x rapport
     bool  crushOn = false; float crushHz = 44100, crushBits = 24;
     bool  verbOn = false; float verbMs = 300, verbMix = 0.3f;
     int   order = 0;          // 0 C R V, 1 C V R, 2 R C V, 3 R V C, 4 V C R, 5 V R C
@@ -675,6 +675,9 @@ public:
         armN = (int) (0.2f * (float) sampleRate); pickWarm = (int) (0.03f * (float) sampleRate);
         strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.050f * sr); pickConfirmN = (int) (0.004f * sr); pickRef = 0.0f;
         slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
+        polyFillN = (int) (0.025f * sr);
+        polyLp[0].reset(); polyLp[1].reset(); polyPk = polyLv = 0.0f; ringNoteHz = 110.0f;
+        polyAtkC = std::exp (-1.0f / (0.001f * sr)); polyRelC = std::exp (-1.0f / (0.030f * sr)); polySmC = 1.0f - std::exp (-1.0f / (0.004f * sr));
         dvLp[0].setHz (900.0f, sr); dvLp[1].setHz (900.0f, sr); dvLp[0].reset(); dvLp[1].reset(); dvEnv = 0.0f; dvRelC = std::exp (-1.0f / (0.020f * sr)); dvCol[0].reset(); dvCol[1].reset(); dvColEng = -1;
         fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
         inHp.set (15.0f, 0.7f, sr); onHp.set (1800.0f, 0.7f, sr); hfFast = hfSlow = 0; hfRing.fill (0.0f); lfRing.fill (0.0f); lfFast = lfSlow = 0; hfPos = hfTick = 0;
@@ -743,12 +746,12 @@ public:
         voiceGain[1].target (p.engine == 4 ? 1.0f : 0.0f);
         voiceGain[2].target (p.engine == 4 && p.int2On ? 1.0f : 0.0f);
         int ord[3]; orderOf (p.order, ord);
-        wantEng = std::clamp (p.engine, 0, 4);
+        wantEng = std::clamp (p.engine, 0, 5);
         const EngineSpec& es = spec (curEng);
         const bool sustainHi = curEng == 2 || curEng == 3;
         if (dvColEng != curEng)
         {
-            static const float colHz[5] = { 1500.0f, 2400.0f, 3600.0f, 3000.0f, 3000.0f };   // Deep sombre ... Solo brillant
+            static const float colHz[6] = { 1500.0f, 2400.0f, 3600.0f, 3000.0f, 3000.0f, 3000.0f };   // Deep sombre ... Solo brillant
             dvCol[0].setHz (colHz[curEng], sr); dvCol[1].setHz (colHz[curEng] * 1.6f, sr); dvColEng = curEng;
         }
         const float xfStep = 1.0f / (0.008f * sr);
@@ -767,7 +770,9 @@ public:
         float* L = io[0]; float* R = numCh > 1 ? io[1] : nullptr;
         // octaver : le banc de filtres traite tout le bloc d'avance (meme signal que l'analyse : guitare apres INPUT)
         {
-            const bool want = p.octOn || octG.v > 0.0f;
+            const bool polyNeed = wantEng == 5 || curEng == 5;
+            octBank.polyOn = polyNeed;
+            const bool want = p.octOn || octG.v > 0.0f || polyNeed;
             if (want && ! octRun) octBank.reset();
             octRun = want;
             if (octRun)
@@ -952,7 +957,24 @@ public:
             if (wantEng != curEng) { engXf -= xfStep; if (engXf <= 0.0f) { engXf = 0.0f; curEng = wantEng; for (auto& v : voices) v.clearFilters(); } }
             else if (engXf < 1.0f) engXf = std::min (1.0f, engXf + xfStep);
             const int eng = curEng;
-            if (synOn > 0.0001f && haveNote && amp > 1.0e-6f)
+            if (eng == 5)
+            {
+                // --- POLY : une scie par corde qui sonne, calee sur la phase de la corde par
+                // banc de filtres (aucune detection de note : accords, arpeges laisses sonner, bends exacts) ; filtre
+                // passe-bas commun qui s'ouvre avec le jeu, compression douce comme les autres moteurs
+                const float raw = octRun ? octOut[3][(size_t) i] : 0.0f;
+                const float ar = std::abs (raw);
+                polyPk = ar > polyPk ? ar + (polyPk - ar) * polyAtkC : ar + (polyPk - ar) * polyRelC;
+                polyLv += polySmC * (polyPk - polyLv);
+                const float lv = polyLv * kPolyCal;                              // niveau comparable a celui de la corde
+                const float tgt = 0.75f * (1.0f - std::exp (-3.5f * lv));
+                const float g = tgt / (polyLv + 1.0e-5f);
+                const float fc = 500.0f + 7500.0f * std::sqrt (std::min (1.0f, tgt / 0.55f));   // plus brillant quand on attaque
+                if ((i & 7) == 0) { polyLp[0].set (fc, 0.62f, sr); polyLp[1].set (fc * 1.25f, 0.55f, sr); }
+                const float y = polyLp[1].lp (polyLp[0].lp (raw)) * g * 0.55f * synOn * engXf;
+                synL = y; synR = y;
+            }
+            else if (synOn > 0.0001f && haveNote && amp > 1.0e-6f)
             {
                 // desaccord des copies anime par un LFO lent (0,37 Hz, +/-25 %) : chorus vivant, sans battement fige
                 modLfo += 0.37f / sr; if (modLfo >= 1.0f) modLfo -= 1.0f;
@@ -986,7 +1008,8 @@ public:
                 dvEnv = ay > dvEnv ? ay : ay + (dvEnv - ay) * dvRelC;
                 const float sq = std::tanh (5.0f * y / (dvEnv + 1.0e-5f));    // carre arrondi aux passages par zero de la corde
                 const float col = dvCol[1].lp (dvCol[0].lp (sq));            // couleur du moteur
-                const float fillT = (strongPick && pickAge < fillMaxN && (waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;
+                const bool polyFill = curEng == 5 && strongPick && pickAge < polyFillN;      // POLY : le temps que les filtres s'etablissent
+                const float fillT = ((strongPick && pickAge < fillMaxN && (waitN > 0 || (haveNote && tracker.busy())) && curEng != 3 && curEng != 5) || polyFill) && envFast > 0.002f ? 1.0f : 0.0f;
                 fillAmt += (fillT > fillAmt ? fillUpC : fillDnC) * (fillT - fillAmt);
                 if (fillAmt > 1.0e-4f)
                 {
@@ -1000,7 +1023,7 @@ public:
             {
                 float el, er;
                 ensemble.run (synL, synR, 0.65f, 0.9f, el, er);
-                const float ew = curEng == 3 ? 0.75f * engXf : 0.0f;
+                const float ew = curEng == 3 ? 0.75f * engXf : (curEng == 5 ? 0.45f * engXf : 0.0f);   // POLY : un peu de largeur
                 if (ew > 0.0f) { synL = synL * (1.0f - 0.35f * ew) + 0.8f * ew * el; synR = synR * (1.0f - 0.35f * ew) + 0.8f * ew * er; }
             }
             // MODULATION : vrai chorus stereo facon BBD sur le synthe (profondeur = DEPTH, quantite = MIX)
@@ -1041,7 +1064,17 @@ public:
                     default: break;
                 }
             }
-            ringPh += rHz / sr; if (ringPh >= 1.0f) ringPh -= 1.0f;
+            {
+                // TRACK : la porteuse suit la note jouee (rapport musical choisi par FREQ) : le Ring Mod reste dans la
+                // tonalite ; sans note, elle garde la derniere hauteur
+                float hz = rHz;
+                if (p.ringTrack)
+                {
+                    if (haveNote) ringNoteHz += 0.002f * (std::exp2 (logF) - ringNoteHz);
+                    hz = ringNoteHz * ringRatio (rHz);
+                }
+                ringPh += std::min (0.45f * sr, hz) / sr; if (ringPh >= 1.0f) ringPh -= 1.0f;
+            }
 
             if (dOn > 0.0f && p.distPost) { const float yl = shape (l, dGain, dComp, p.distMode, 2), yr = shape (r, dGain, dComp, p.distMode, 3); l += (yl - l) * dOn; r += (yr - r) * dOn; }
 
@@ -1330,6 +1363,15 @@ private:
         wl = out[0]; wr = out[1];
     }
 
+public:
+    // FREQ en mode TRACK : rapport musical (sommes et differences harmoniques) choisi par la position du potard
+    static float ringRatio (float hz)
+    {
+        static const float r[10] = { 0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f, 4.0f };
+        const float t = std::clamp (std::log (std::max (20.0f, hz) / 20.0f) / std::log (250.0f), 0.0f, 1.0f);   // 20 Hz - 5 kHz
+        return r[std::clamp ((int) std::lround (t * 9.0f), 0, 9)];
+    }
+private:
     // ------------------------------------------------------------------ lissage
     struct Smooth
     {
@@ -1355,6 +1397,8 @@ private:
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
     bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
     int armN = 9600, pickWarm = 0;
+    Svf polyLp[2]; float polyPk = 0.0f, polyLv = 0.0f, polyAtkC = 0.9f, polyRelC = 0.999f, polySmC = 0.01f, ringNoteHz = 110.0f;
+    static constexpr float kPolyCal = 3.2f; int polyFillN = 1200;
     OnePole dvLp[2], dvCol[2]; float dvEnv = 0.0f, dvRelC = 0.999f; int dvColEng = -1;
     bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440, pickConfirmN = 192; float pickRef = 0.0f;
     float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;

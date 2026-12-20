@@ -164,6 +164,12 @@ int main (int argc, char** argv)
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
         PNGImageFormat png; FileOutputStream os (File (out).getChildFile ("capture_bypass.png"));
         os.setPosition (0); os.truncate(); png.writeImageToStream (img, os);
+        {   // apercu 1.8.0 : moteur POLY et Ring Mod en TRACK
+            proc.setParamValue ("footswitch", 1.0f); proc.setParamValue ("engine", 5.0f); proc.setParamValue ("ringOn", 1.0f); proc.setParamValue ("ringTrack", 1.0f);
+            pump (40);
+            auto im2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
+            FileOutputStream os2 (File (out).getChildFile ("capture_poly.png")); os2.setPosition (0); os2.truncate(); png.writeImageToStream (im2, os2);
+        }
         ed.reset();
         // taille tiree au coin (pas choisie au menu) : la fenetre rouverte reprend la taille par defaut
         std::unique_ptr<AudioProcessorEditor> ed2 (proc.createEditor());

@@ -271,8 +271,8 @@ namespace layout
         { 48.240f, 545.000f, 334.240f, 613.000f, 6.000f, 1.600f, 0xff1c1a20, false, 0.000f, 0.000f, 0.000f, 0.000f },
     };
     // touches ENGINE SELECT (deep, vintage, solo, strings, harmony) et MODE (soft, hard, rich, wavefold)
-    const juce::Point<float> engPos[5] = { { 95.240f, 441.000f }, { 191.240f, 441.000f }, { 287.240f, 441.000f }, { 143.240f, 509.000f }, { 239.240f, 509.000f } };
-    const char* const engNames[5] = { "DEEP", "VINTAGE", "SOLO", "STRINGS", "HARMONY" };
+    const juce::Point<float> engPos[6] = { { 95.240f, 441.000f }, { 191.240f, 441.000f }, { 287.240f, 441.000f }, { 95.240f, 509.000f }, { 191.240f, 509.000f }, { 287.240f, 509.000f } };   // 1.8.0 : POLY en 6e touche
+    const char* const engNames[6] = { "DEEP", "VINTAGE", "SOLO", "STRINGS", "HARMONY", "POLY" };
     constexpr float keyW = 88.000f, keyH = 34.000f, keySprW = 106.000f, keySprH = 52.000f;
     constexpr float modeX = 432.492f, modeW = 96.000f, modeH = 27.000f, modeSprW = 109.000f, modeSprH = 40.000f;
     const float modeY[4] = { 441.000f, 475.000f, 509.000f, 543.000f };

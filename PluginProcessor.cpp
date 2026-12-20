@@ -27,6 +27,10 @@ static const SynthPreset factoryPresets[] =
     { "Sub Octaver",           0, 100,  0,  false, 100, 0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 35, 80, 0 },
     { "Octave Fuzz",           0, 100,  0,  false, 100, 0,  7,  12,   true,  55, 1, 1,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 0, 45, 75 },
     { "Deep + Sub",            0, 100,  0,  true,  85,  0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 20, 0,   true, 40, 60, 0 },
+    // moteur POLY (facon Boss SY) et Ring Mod qui suit la note
+    { "Poly Synth",            0, 100,  0,  true, 100, 5,  7,  12,   false, 30, 0, 0,   true,  30, 45,  false, 440, 50,  false, 0, 24,   true, 300, 15,  0 },
+    { "Poly Pad",              0, 100,  0,  true,  85, 5,  7,  12,   false, 30, 0, 0,   true,  70, 75,  false, 440, 50,  false, 0, 24,   true, 750, 28,  0 },
+    { "Tracked Bells",         0, 100,  0,  true, 100, 2,  7,  12,   false, 30, 0, 0,   true,  20, 40,  true, 1200, 55,  false, 0, 24,   true, 420, 20,  2,   false, 0, 70, 0, true },
 };
 
 int SynthetikaProcessor::getNumFactoryPresets() { return (int) std::size (factoryPresets); }
@@ -70,6 +74,7 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "octUp",     "Octave +1",      learnContinuous },
         { "octOn",     "Octaver On",     learnToggle },
         { "gate",      "Noise Gate",     learnContinuous },
+        { "ringTrack", "Ring Mod Track", learnToggle },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -100,7 +105,7 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("output", "Output", { -24.0f, 24.0f, 0.01f }, d.output, dbTxt);
     bl ("synthOn", "Synth On", d.synthOn);
     fl ("synthMix", "Synth Mix", { 0.0f, 100.0f, 0.01f }, d.synthMix, pct);
-    ch ("engine", "Engine", { "Deep", "Vintage", "Solo", "Strings", "Harmony" }, d.engine);
+    ch ("engine", "Engine", { "Deep", "Vintage", "Solo", "Strings", "Harmony", "Poly" }, d.engine);
     StringArray semis; for (int s = -24; s <= 24; ++s) semis.add ((s > 0 ? "+" : "") + String (s));
     ch ("int1", "Interval 1", semis, d.int1 + 24);
     StringArray semis2 { "Off" }; semis2.addArray (semis);
@@ -118,6 +123,7 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
             [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); }), d.ringFreq,
         [] (float v, int) { return v < 1000 ? String (roundToInt (v)) + " Hz" : String (v / 1000.0f, 2) + " kHz"; });
     fl ("ringMix", "Ring Mod Mix", { 0.0f, 100.0f, 0.01f }, d.ringMix, pct);
+    bl ("ringTrack", "Ring Mod Track", d.ringTrack);
     bl ("crushOn", "Bitcrush On", d.crushOn);
     fl ("crush", "Bitcrush Crush", { 0.0f, 100.0f, 0.01f }, d.crush,
         [] (float v, int) { const float hz = 44100.0f * std::pow (0.01f, v / 100.0f); return hz < 1000 ? String (roundToInt (hz)) + " Hz" : String (hz / 1000.0f, 1) + " kHz"; });
@@ -140,9 +146,11 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
 
 static const char* const rawIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                       "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate" };
+                                      "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack" };
+
 enum { rIn, rMix, rOut, rSynOn, rSynMix, rEng, rInt1, rInt2, rDistOn, rDistGain, rDistMode, rDistPos, rModOn, rModDepth, rModMix, rRingOn, rRingFreq, rRingMix,
-       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, numRaw };
+       rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, rRingTrack, numRaw };
+static_assert (numRaw == (int) (sizeof (rawIds) / sizeof (rawIds[0])) && numRaw <= 40, "rawIds, enum et taille de raw[] doivent correspondre");
 
 SynthetikaProcessor::SynthetikaProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", AudioChannelSet::stereo(), true)
@@ -316,6 +324,7 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.oct1     = cont (27, rOct1) * 0.01f;
     p.octUp    = cont (28, rOctUp) * 0.01f;
     p.gateDb   = cont (30, rGate);
+    p.ringTrack = rv (rRingTrack) > 0.5f;
 }
 
 void SynthetikaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -360,7 +369,7 @@ void SynthetikaProcessor::applyPreset (const SynthPreset& p)
     setParamValue ("int1", (float) (p.int1 + 24)); setParamValue ("int2", p.int2 < -24 ? 0.0f : (float) (p.int2 + 25));
     setParamValue ("distOn", p.distOn ? 1.0f : 0.0f); setParamValue ("distGain", p.distGain); setParamValue ("distMode", (float) p.distMode); setParamValue ("distPos", (float) p.distPos);
     setParamValue ("modOn", p.modOn ? 1.0f : 0.0f); setParamValue ("modDepth", p.modDepth); setParamValue ("modMix", p.modMix);
-    setParamValue ("ringOn", p.ringOn ? 1.0f : 0.0f); setParamValue ("ringFreq", p.ringFreq); setParamValue ("ringMix", p.ringMix);
+    setParamValue ("ringOn", p.ringOn ? 1.0f : 0.0f); setParamValue ("ringFreq", p.ringFreq); setParamValue ("ringMix", p.ringMix); setParamValue ("ringTrack", p.ringTrack ? 1.0f : 0.0f);
     setParamValue ("crushOn", p.crushOn ? 1.0f : 0.0f); setParamValue ("crush", p.crush); setParamValue ("bits", p.bits);
     setParamValue ("verbOn", p.verbOn ? 1.0f : 0.0f); setParamValue ("verbTime", p.verbTime); setParamValue ("verbMix", p.verbMix);
     setParamValue ("order", (float) p.order);
@@ -396,7 +405,8 @@ StringArray SynthetikaProcessor::userPresetNames() const
 }
 
 static const char* const presetParamIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
-                                              "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix", "order" };
+                                              "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix", "order",
+                                              "octOn", "oct2", "oct1", "octUp", "ringTrack" };   // octaver et TRACK aussi (1.8.0)
 
 bool SynthetikaProcessor::saveUserPreset (const String& nameIn)
 {

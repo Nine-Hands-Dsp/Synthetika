@@ -56,7 +56,7 @@ public:
     void forceRenderScale (float sc) { forcedScale = sc; rebuildCaches (sc); }
 
 private:
-    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle, hOctOn };
+    enum HitKind { hNone, hPresetPrev, hPresetName, hPresetNext, hSave, hDelete, hEngine, hMode, hPrePost, hOn, hIntArrow, hIntDisp, hFs, hHandle, hOctOn, hRingTrack };
     struct Hit { HitKind kind = hNone; int a = -1, b = 0; };
     Hit hitAt (juce::Point<float> u) const;
     int learnIndexForHit (const Hit&) const;
@@ -99,14 +99,14 @@ private:
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
     juce::Typeface::Ptr boldFace, medFace;
     juce::Image background, bgScaled, columns[3], columnsScaled[3];
-    juce::Image keyEngUp[5], keyEngDn[5], keyModeUp, keyModeDn, swOnOff, swOnOn, swPPOff, swPPOn, fsRefl;
+    juce::Image keyEngUp[6], keyEngDn[6], keyModeUp, keyModeDn, swOnOff, swOnOn, swPPOff, swPPOn, fsRefl;
     std::unique_ptr<juce::Drawable> logo;
 
     struct PrintItem { juce::Path path; juce::Colour col; int mod; };
     std::vector<PrintItem> print;
     struct FrameItem { juce::Rectangle<float> r; float rad, w; juce::Colour col; bool hasGap; juce::Rectangle<float> gap; };
     std::vector<FrameItem> frames;
-    juce::Path engLabel[5], modeLabel[4], onLabel;
+    juce::Path engLabel[6], modeLabel[4], onLabel;
     struct EmblemBar { juce::Path path; juce::Colour col; };
     std::vector<EmblemBar> emblem;          // arc-en-ciel : allume quand la pedale est active, eteint en bypass
     juce::Rectangle<float> emblemArea;

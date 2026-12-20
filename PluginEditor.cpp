@@ -20,6 +20,9 @@ namespace
         { "verbTime", "verbTime", 5 }, { "verbMix", "verbMix", 5 }, { "input", "input", -1 }, { "mix", "mix", -1 }, { "output", "output", -1 },
         { "oct2", "oct2", -1 }, { "oct1", "oct1", -1 }, { "octUp", "octUp", -1 }, { "gate", "gate", -1 } };
 
+    // RING MOD : interrupteur TRACK (meme piece que PRE / POST), sous FREQ : la porteuse suit la note jouee
+    namespace trk { constexpr float labelY = 400.0f, swY = 430.0f; }   // sous FREQ, dont il change le sens
+
     // NOISE GATE : potard du bandeau du haut, entre la plaque PRESET et INPUT (meme potard, memes graduations et memes
     // inscriptions que INPUT / MIX / OUTPUT), LED verte dessous : allumee quand le gate laisse passer le son
     namespace gk
@@ -46,7 +49,7 @@ namespace
     // identifiants suivis pour la ligne d'etat et les redessins
     const char* const watchIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                      "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
-                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate" };
+                                     "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack" };
     constexpr int numWatch = (int) (sizeof (watchIds) / sizeof (watchIds[0]));
 
     Rectangle<float> centred (Point<float> c, float w, float h) { return { c.x - w * 0.5f, c.y - h * 0.5f, w, h }; }
@@ -139,11 +142,11 @@ SynthetikaEditor::SynthetikaEditor (SynthetikaProcessor& p)
     columns[0] = png (BinaryData::column3_png, BinaryData::column3_pngSize);
     columns[1] = png (BinaryData::column4_png, BinaryData::column4_pngSize);
     columns[2] = png (BinaryData::column5_png, BinaryData::column5_pngSize);
-    const void* up[5] = { BinaryData::key_eng0_up_png, BinaryData::key_eng1_up_png, BinaryData::key_eng2_up_png, BinaryData::key_eng3_up_png, BinaryData::key_eng4_up_png };
-    const int upN[5] = { BinaryData::key_eng0_up_pngSize, BinaryData::key_eng1_up_pngSize, BinaryData::key_eng2_up_pngSize, BinaryData::key_eng3_up_pngSize, BinaryData::key_eng4_up_pngSize };
-    const void* dn[5] = { BinaryData::key_eng0_dn_png, BinaryData::key_eng1_dn_png, BinaryData::key_eng2_dn_png, BinaryData::key_eng3_dn_png, BinaryData::key_eng4_dn_png };
-    const int dnN[5] = { BinaryData::key_eng0_dn_pngSize, BinaryData::key_eng1_dn_pngSize, BinaryData::key_eng2_dn_pngSize, BinaryData::key_eng3_dn_pngSize, BinaryData::key_eng4_dn_pngSize };
-    for (int i = 0; i < 5; ++i) { keyEngUp[i] = png (up[i], upN[i]); keyEngDn[i] = png (dn[i], dnN[i]); }
+    const void* up[6] = { BinaryData::key_eng0_up_png, BinaryData::key_eng1_up_png, BinaryData::key_eng2_up_png, BinaryData::key_eng3_up_png, BinaryData::key_eng4_up_png, BinaryData::key_eng5_up_png };
+    const int upN[6] = { BinaryData::key_eng0_up_pngSize, BinaryData::key_eng1_up_pngSize, BinaryData::key_eng2_up_pngSize, BinaryData::key_eng3_up_pngSize, BinaryData::key_eng4_up_pngSize, BinaryData::key_eng5_up_pngSize };
+    const void* dn[6] = { BinaryData::key_eng0_dn_png, BinaryData::key_eng1_dn_png, BinaryData::key_eng2_dn_png, BinaryData::key_eng3_dn_png, BinaryData::key_eng4_dn_png, BinaryData::key_eng5_dn_png };
+    const int dnN[6] = { BinaryData::key_eng0_dn_pngSize, BinaryData::key_eng1_dn_pngSize, BinaryData::key_eng2_dn_pngSize, BinaryData::key_eng3_dn_pngSize, BinaryData::key_eng4_dn_pngSize, BinaryData::key_eng5_dn_pngSize };
+    for (int i = 0; i < 6; ++i) { keyEngUp[i] = png (up[i], upN[i]); keyEngDn[i] = png (dn[i], dnN[i]); }
     keyModeUp = png (BinaryData::key_mode_up_png, BinaryData::key_mode_up_pngSize);
     keyModeDn = png (BinaryData::key_mode_dn_png, BinaryData::key_mode_dn_pngSize);
     swOnOff = png (BinaryData::sw_on_off_png, BinaryData::sw_on_off_pngSize);
@@ -382,6 +385,12 @@ void SynthetikaEditor::buildPrint()
         }
     }
 
+    // RING MOD : inscription TRACK au-dessus de son interrupteur (suit la colonne quand on change l'ordre)
+    {
+        auto p = textPath ("TRACK", 14.0f * 1.12f, 0, 0.05f, 0);
+        p.applyTransform (AffineTransform::translation (layout::modC[3], trk::labelY));
+        itemFor (Colour (0xff1c1a20), 3).addPath (p);
+    }
     // NOISE GATE : inscriptions et graduations comme INPUT / MIX / OUTPUT
     {
         const Colour cream (0xffece6d8);
@@ -406,7 +415,7 @@ void SynthetikaEditor::buildPrint()
     }
 
     const float emKey = 13.0f * 1.12f, emOn = 12.5f * 1.12f;
-    for (int i = 0; i < 5; ++i) engLabel[i] = textPath (layout::engNames[i], emKey, 0, 0.03f, 0);
+    for (int i = 0; i < 6; ++i) engLabel[i] = textPath (layout::engNames[i], emKey, 0, 0.03f, 0);
     for (int i = 0; i < 4; ++i) modeLabel[i] = textPath (layout::modeNames[i], emKey, 0, 0.03f, 0);
     onLabel = textPath ("ON", emOn, 0, 0.06f, 0);
 }
@@ -435,7 +444,7 @@ void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
     if (m == 0)
     {
         const int eng = roundToInt (proc.plain ("engine"));
-        for (int i = 0; i < 5; ++i)
+        for (int i = 0; i < 6; ++i)
         {
             const bool sel = i == eng;
             const auto c = layout::engPos[i];
@@ -463,6 +472,12 @@ void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
                 g.fillPath (tri);
             }
         }
+    }
+    else if (m == 3)
+    {
+        const bool tr = proc.plain ("ringTrack") > 0.5f;
+        g.setOpacity (1.0f);
+        g.drawImage (tr ? swPPOn : swPPOff, centred ({ layout::modC[3] + dx, trk::swY }, layout::ppSprW, layout::ppSprH));
     }
     else if (m == 1)
     {
@@ -695,6 +710,8 @@ String SynthetikaEditor::statusText (const String& id) const
     const int li = SynthetikaProcessor::learnIndexOf (id);
     const String name = li >= 0 ? SynthetikaProcessor::learnDef (li).name : prm->getName (40);
     if (id == "footswitch") return prm->getValue() > 0.5f ? "SYNTHETIKA ON" : "BYPASS";
+    if (id == "ringFreq" && proc.plain ("ringTrack") > 0.5f)                // TRACK : FREQ choisit le rapport a la note jouee
+        return "RING TRACK  NOTE X" + String (synthetika::Engine::ringRatio (proc.plain ("ringFreq")), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
     return (name + "  " + prm->getCurrentValueAsText()).toUpperCase();
 }
 
@@ -797,7 +814,8 @@ SynthetikaEditor::Hit SynthetikaEditor::hitAt (Point<float> u) const
     if (pr.contains (u)) { h.kind = u.x < pr.getX() + 34 ? hPresetPrev : (u.x > pr.getRight() - 34 ? hPresetNext : hPresetName); return h; }
     if (centred (layout::saveC, 34, 34).contains (u)) { h.kind = hSave; return h; }
     if (centred (layout::delC, 34, 34).contains (u))  { h.kind = hDelete; return h; }
-    for (int i = 0; i < 5; ++i) if (centred (layout::engPos[i], layout::keyW + 6, layout::keyH + 6).contains (u)) { h.kind = hEngine; h.a = i; return h; }
+    for (int i = 0; i < 6; ++i) if (centred (layout::engPos[i], layout::keyW + 6, layout::keyH + 6).contains (u)) { h.kind = hEngine; h.a = i; return h; }
+    if (centred ({ layout::modC[3] + columnDx (3), trk::swY }, layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hRingTrack; return h; }
     for (int i = 0; i < 4; ++i) if (centred ({ layout::modeX, layout::modeY[i] }, layout::modeW + 4, layout::modeH + 6).contains (u)) { h.kind = hMode; h.a = i; return h; }
     for (int i = 0; i < 2; ++i) if (centred (layout::ppPos[i], layout::ppW + 6, layout::ppH + 8).contains (u)) { h.kind = hPrePost; h.a = i; return h; }
     for (int m = 0; m < 6; ++m)
@@ -823,6 +841,7 @@ int SynthetikaEditor::learnIndexForHit (const Hit& h) const
         case hEngine:   return SynthetikaProcessor::learnIndexOf ("engine");
         case hMode:     return SynthetikaProcessor::learnIndexOf ("distMode");
         case hPrePost:  return SynthetikaProcessor::learnIndexOf ("distPos");
+        case hRingTrack: return SynthetikaProcessor::learnIndexOf ("ringTrack");
         case hOn:       return SynthetikaProcessor::learnIndexOf (onIds[h.a]);
         case hIntArrow:
         case hIntDisp:  return SynthetikaProcessor::learnIndexOf (h.a == 0 ? "int1" : "int2");
@@ -876,6 +895,7 @@ void SynthetikaEditor::mouseDown (const MouseEvent& e)
         }
         case hOn:         toggleParam (onIds[h.a]); break;
         case hOctOn:      toggleParam ("octOn"); break;
+        case hRingTrack:  toggleParam ("ringTrack"); break;
         case hIntArrow:
         {
             const char* id = h.a == 0 ? "int1" : "int2";
@@ -943,7 +963,7 @@ void SynthetikaEditor::mouseWheelMove (const MouseEvent& e, const MouseWheelDeta
         const char* id = h.a == 0 ? "int1" : "int2";
         setChoice (id, jlimit (0, h.a == 0 ? 48 : 49, roundToInt (proc.plain (id)) + d));
     }
-    else if (h.kind == hEngine) setChoice ("engine", jlimit (0, 4, roundToInt (proc.plain ("engine")) - d));
+    else if (h.kind == hEngine) setChoice ("engine", jlimit (0, 5, roundToInt (proc.plain ("engine")) - d));
     else if (h.kind == hMode)   setChoice ("distMode", jlimit (0, 3, roundToInt (proc.plain ("distMode")) - d));
 }
 

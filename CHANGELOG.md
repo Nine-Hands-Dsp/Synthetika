@@ -1,5 +1,13 @@
 # Synthetika - historique des modifications
 
+## 1.8.0 (20 déc. 2026)
+- Nouveau moteur POLY (6e touche d'ENGINE SELECT, verte), façon Boss SY / EHX 9 : le son est construit directement depuis les cordes par le banc de filtres de l'octaver, sans détection de note. Chaque note qui sonne (6 au plus) reçoit sa propre dent de scie calée sur la phase de sa corde : accords, arpèges laissés sonner, bends et vibrato exacts, aucune fausse note possible. Les harmoniques d'une corde sont reconnus comme tels (rapport entier à 2,5 % près) et lui donnent leur énergie (corde grave à fondamentale faible : la note garde son niveau). Une note confirmée deux fois de suite (2,7 ms) avant de parler, oscillateur avançant à la rotation moyenne de sa bande (pas de souffle quand deux cordes battent), filtre commun qui s'ouvre avec le jeu, attaque immédiate depuis la corde, un peu de largeur stéréo.
+- Mesuré pour POLY (cordes simulées) : 0 note à la mauvaise octave sur 238 notes de 31 Hz à 1,3 kHz ; 99 % de l'énergie sur les harmoniques des notes jouées pour un accord de mi ; arpège rapide en Si1 (là où les moteurs mono font 23 % de fausses notes) : 1 note sur 20 encore absente 30 ms après l'attaque ; son présent dès la première milliseconde. CPU ~15 % d'un cœur avec POLY (6 % avec les autres moteurs).
+- Ring Mod : nouvel interrupteur TRACK sous FREQ. La porteuse suit la note jouée et FREQ choisit le rapport (×0,25, 0,5, 0,75, 1, 1,25, 1,5, 2, 2,5, 3, 4) : le Ring Mod reste dans la tonalité ; la ligne d'état affiche le rapport. Assignable en MIDI Learn.
+- 3 presets d'usine en plus (20) : Poly Synth, Poly Pad, Tracked Bells.
+- Corrigé : les presets utilisateur ne gardaient pas les réglages de l'octaver ; ils les gardent maintenant (avec TRACK).
+- Façade : la 2e rangée d'ENGINE SELECT a trois touches alignées sur la première (STRINGS, HARMONY, POLY), plot de l'interrupteur TRACK dans la plaque du Ring Mod.
+
 ## 1.7.0 (20 déc. 2026)
 - Attaque instantanée façon Boss SY / EHX 9 : pendant l'identification de la note (15 à 45 ms), le synthé ne laisse plus passer la guitare brute mais la corde transformée en onde de synthé (fondamentale isolée, mise au carré, filtrée selon le moteur), avec 30 % du clic du médiator. Le timbre de l'attaque ressemble désormais au son de la note (0,89 à 0,94 contre 0,58 à 0,65 mesuré), et le son est là dès la première milliseconde.
 - Corrigé : sur les notes graves jouées depuis le silence, l'attaque était détectée sur son tout premier clic, avant que la corde monte ; elle n'était pas reconnue comme un vrai coup de médiator et le synthé seul restait muet jusqu'à 36 ms. L'attaque est maintenant confirmée pendant 4 ms d'après le niveau d'avant la note, et le remplissage dure jusqu'à 50 ms.

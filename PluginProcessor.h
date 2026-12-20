@@ -28,7 +28,8 @@ struct SynthPreset
     bool verbBloom = false;                                              // reverb BLOOM (ambiance 1 a 20 s)
     float arpGate = 55.0f, arpSwing = 0.0f; int arpLength = 8; bool arpStepInterval = false;
     const char* arpSeq = nullptr;
-    int droneMode = 0;                                                   // DRONE : 0 TEXTURE (bourdon vivant), 1 NOTE (note tenue)                                        // pas du motif STEPS (texte, nullptr = motif par defaut)
+    int droneMode = 0;
+    int droneTime = 2;                                                   // TEXTURE : 2, 5, 10, 20, 30, 60 s                                                   // DRONE : 0 TEXTURE (bourdon vivant), 1 NOTE (note tenue)                                        // pas du motif STEPS (texte, nullptr = motif par defaut)
 };
 
 class SynthetikaProcessor : public juce::AudioProcessor, private juce::Timer
@@ -84,7 +85,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 46;
+    static constexpr int numLearn = 47;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];
@@ -130,6 +131,6 @@ private:
     juce::CriticalSection nameLock;
     void setName (const juce::String& n, int factory) { { const juce::ScopedLock sl (nameLock); currentName = n; } factoryIndex = factory; modified = false; ++presetCounter; }
 
-    std::atomic<float>* raw[48] {};   // >= nombre d identifiants de rawIds (42 en 1.9.0, verifie par static_assert)
+    std::atomic<float>* raw[64] {};   // >= nombre d identifiants de rawIds (42 en 1.9.0, verifie par static_assert)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SynthetikaProcessor)
 };

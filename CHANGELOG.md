@@ -1,5 +1,14 @@
 # Synthetika - historique des modifications
 
+## 1.11.0 (20 déc. 2026)
+
+- Arpégiateur : plus d'attaque parasite quand on change de note. L'ancienne note n'est plus rejouée juste après un nouveau coup de médiator ou un legato (elle quitte l'arpège dès que la nouvelle se confirme), et le rythme ne repart plus de zéro à chaque changement : la grille continue et un pas tombé pendant le changement est joué dès que la nouvelle note arrive.
+- Arpégiateur : les harmoniques d'une corde voisine qui sonne encore, ou d'une note dont la fondamentale s'est éteinte la première, ne deviennent plus des notes.
+- DRONE NOTE : freeze de la note jouée (la plus grave) quand on allume DRONE, tenue sans fin.
+- DRONE TEXTURE refait : chaque note jouée pendant que DRONE est allumé s'empile dans le drone (fondamentale épaisse avec sous-octave, quinte et octave qui respirent chacune à leur rythme), s'installe doucement puis s'éteint sur la durée choisie : 2, 5, 10, 20, 30 ou 60 s. Jusqu'à 8 notes superposées, niveau constant quel que soit leur nombre.
+- Réglages du drone (son NOTE / TEXTURE, durée des notes en TEXTURE, MIDI Learn de ces deux réglages) uniquement au clic droit sur l'interrupteur DRONE ; retirés du menu général.
+- Ligne d'état : DRONE NOTE (FREEZE) ou DRONE TEXTURE et la durée.
+
 ## 1.10.0 (20 déc. 2026)
 
 - Arpégiateur : les slides et les legatos ne déclenchent plus de notes aiguës parasites. Une note arrivée sans coup de médiator doit tenir 80 ms avant d'entrer dans l'arpège, l'ensemble des notes reste figé pendant le glissement, et les partiels qu'un slide fait apparaître (harmoniques des notes plus graves, hauteurs de passage) sont écartés.

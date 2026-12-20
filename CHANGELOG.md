@@ -1,5 +1,8 @@
 # Synthetika - historique des modifications
 
+## 1.11.1 (20 déc. 2026)
+- Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
+
 ## 1.11.0 (20 déc. 2026)
 
 - Arpégiateur : plus d'attaque parasite quand on change de note. L'ancienne note n'est plus rejouée juste après un nouveau coup de médiator ou un legato (elle quitte l'arpège dès que la nouvelle se confirme), et le rythme ne repart plus de zéro à chaque changement : la grille continue et un pas tombé pendant le changement est joué dès que la nouvelle note arrive.

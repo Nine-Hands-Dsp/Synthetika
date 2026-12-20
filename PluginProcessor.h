@@ -27,7 +27,8 @@ struct SynthPreset
     bool arpOn = false; int arpPattern = 0, arpRate = 4, arpOct = 1, arpTempo = 0;   // arpTempo 0 = tempo du projet
     bool verbBloom = false;                                              // reverb BLOOM (ambiance 1 a 20 s)
     float arpGate = 55.0f, arpSwing = 0.0f; int arpLength = 8; bool arpStepInterval = false;
-    const char* arpSeq = nullptr;                                        // pas du motif STEPS (texte, nullptr = motif par defaut)
+    const char* arpSeq = nullptr;
+    int droneMode = 0;                                                   // DRONE : 0 TEXTURE (bourdon vivant), 1 NOTE (note tenue)                                        // pas du motif STEPS (texte, nullptr = motif par defaut)
 };
 
 class SynthetikaProcessor : public juce::AudioProcessor, private juce::Timer
@@ -83,7 +84,7 @@ public:
     // ---------------- MIDI Learn : toutes les commandes de la facade ----------------
     enum LearnType { learnContinuous, learnToggle, learnSelector, learnFootswitch };
     struct LearnDef { const char* id; const char* name; int type; };
-    static constexpr int numLearn = 45;
+    static constexpr int numLearn = 46;
     static const LearnDef& learnDef (int i);
     static int learnIndexOf (const juce::String& id);
     std::atomic<int> ccMap[numLearn];

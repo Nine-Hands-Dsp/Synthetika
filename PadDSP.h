@@ -122,6 +122,22 @@ inline const Timbre& padTimbre (int eng)
     };
     return t[std::clamp (eng, 0, 5)];
 }
+// drone TEXTURE : couches harmoniques (sous-octave, fondamentale, quinte, octave, douzieme, double octave), chacune
+// avec sa respiration lente et son filtre qui derive : un bourdon vivant qui evolue sans cesse, jamais en boucle
+struct DroneLayer { float ratio, level, amDepth, amHz, cut, det, sq; int uni; float pan; };
+inline const DroneLayer* droneLayers()
+{
+    static const DroneLayer L[6] = {
+        { 0.5f, 0.85f, 0.15f, 0.023f, 2.6f,  4.0f, 0.55f, 2,  0.00f },   // sous-octave : assise stable
+        { 1.0f, 1.00f, 0.20f, 0.031f, 4.0f,  7.0f, 0.30f, 3,  0.00f },   // fondamentale
+        { 1.5f, 0.55f, 0.70f, 0.047f, 5.0f, 11.0f, 0.00f, 3, -0.45f },   // quinte
+        { 2.0f, 0.50f, 0.65f, 0.038f, 5.5f, 13.0f, 0.00f, 3,  0.45f },   // octave
+        { 3.0f, 0.30f, 0.80f, 0.061f, 4.0f, 15.0f, 0.40f, 2, -0.65f },   // douzieme
+        { 4.0f, 0.22f, 0.85f, 0.083f, 3.0f, 17.0f, 0.00f, 2,  0.65f },   // double octave
+    };
+    return L;
+}
+
 inline const Timbre& droneTimbre()
 {
     static const Timbre t { 2, 5.0f, 0.50f, 0.25f, 0.0f, 3.2f, 1400.0f, 0.75f, false, 0.30f, 1.0f };
@@ -140,6 +156,7 @@ struct PadVoice
     float cutBase = 1000.0f, cutMax = 8000.0f, q2 = 1.3f, lfoDepth = 0.15f; bool hpOn = false;
     float fenv = 0.0f, fenvMul = 1.0f, fenvAmt = 0.0f;
     float lfoPh = 0.0f, lfoInc = 0.0f, drift = 0.0f, driftV = 0.0f;
+    float amDepth = 0.0f, amPh = 0.0f, amInc = 0.0f, am = 1.0f, panL = 1.0f, panR = 1.0f;   // respiration lente (drone TEXTURE)
     std::uint32_t rng = 1u;
     // enveloppe
     int stage = 0;                // 0 eteinte, 1 montee, 2 tenue, 3 extinction
@@ -224,6 +241,7 @@ struct PadVoice
             driftV += 0.0006f * (nz - driftV); drift += 0.0006f * (driftV * 3.0f - drift);
             lfoPh += 16.0f * lfoInc; if (lfoPh >= 1.0f) lfoPh -= 1.0f;
             const float lfo = std::sin (kTwoPi * lfoPh);
+            if (amDepth > 0.0f) { amPh += 16.0f * amInc; if (amPh >= 1.0f) amPh -= 1.0f; am = 1.0f - amDepth * (0.5f + 0.5f * std::sin (kTwoPi * amPh)); }
             if (fenvAmt > 0.0f) fenv *= std::pow (fenvMul, 16.0f);
             const float fc = std::min (cutMax * (1.0f + fenvAmt), cutBase * (1.0f + fenvAmt * fenv)) * (1.0f + lfoDepth * lfo);
             const float fcl = std::clamp (fc, 40.0f, 0.45f * sr);
@@ -251,7 +269,7 @@ struct PadVoice
         }
         if (hpOn) { l = h[0].hp (l); r = h[1].hp (r); }
         l = b[0].lp (a[0].lp (l)); r = b[1].lp (a[1].lp (r));
-        outL += l * env; outR += r * env;
+        outL += l * env * am * panL; outR += r * env * am * panR;
     }
 };
 

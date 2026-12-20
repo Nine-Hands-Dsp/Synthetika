@@ -1,5 +1,12 @@
 # Synthetika - historique des modifications
 
+## 1.10.0 (20 déc. 2026)
+
+- Arpégiateur : les slides et les legatos ne déclenchent plus de notes aiguës parasites. Une note arrivée sans coup de médiator doit tenir 80 ms avant d'entrer dans l'arpège, l'ensemble des notes reste figé pendant le glissement, et les partiels qu'un slide fait apparaître (harmoniques des notes plus graves, hauteurs de passage) sont écartés.
+- DRONE : deux sons au choix (clic droit > Drone sound, ou MIDI Learn « Drone Sound »). TEXTURE (nouveau, par défaut) : un vrai bourdon vivant à six couches (sous-octave, fondamentale, quinte, octave, douzième, double octave) qui respirent chacune à leur rythme (cycles de 12 à 43 s), avec un filtre qui dérive et une légère ouverture stéréo ; il change de couleur en permanence sans jamais tourner en boucle. NOTE : le drone d'avant (note tenue et son octave).
+- La ligne d'état affiche DRONE TEXTURE / DRONE NOTE.
+- Le choix du son de drone est enregistré dans les presets.
+
 ## 1.9.0 (20 déc. 2026)
 - Nouveau potard SWELL (à droite de MIX, dans SYNTH ENGINE), façon Boss Slow Gear / EHX Attack Decay : chaque note jouée monte en douceur (courbe en cosinus surélevé) de OFF à 4 s. En POLY, la montée est note par note : un accord arpégé laisse arriver chaque corde à son rythme.
 - HOLD (façon Boss SY-1 / EHX Superego en mode LATCH) : l'accord qui sonne (ou le prochain joué) est capturé puis tenu sans fin. La hauteur de chaque note est mesurée sur 60 ms dans le banc de filtres polyphonique, affinée par ses harmoniques, puis rejouée par de vrais oscillateurs : pas de boucle d'échantillon, donc ni clic ni battement figé. Le synthé joué en direct s'efface en fondu et la guitare joue par-dessus. Le niveau de la nappe suit la force du jeu au moment de la capture. Le relâcher éteint la nappe en fondu.

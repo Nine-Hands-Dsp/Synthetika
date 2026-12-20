@@ -652,6 +652,7 @@ struct Params
     // 1.9.0 : nappes, drones, pads, arpegiateur
     float swell = 0.0f;                                           // SWELL 0..1 (0 = coupe, puis 30 ms a 4 s)
     bool  padHold = false, padDrone = false, arpOn = false;
+    bool  droneTexture = true;                                    // DRONE : TEXTURE (bourdon vivant) ou NOTE (note tenue + octave)
     int   arpPattern = 0, arpOct = 1, arpRate = 4, arpTempo = 0;  // arpTempo 0 = tempo du projet, sinon 40..240 BPM
     float arpGate = 0.55f, arpSwing = 0.0f;                       // duree des notes (part du pas), swing 0..1
     int   arpLength = 8; bool arpStepInterval = false;           // motif STEPS : longueur, mode intervalle (sinon degres)
@@ -727,7 +728,7 @@ public:
         ngEnv = 0.0f; ngOpen = false; ngHold = 0; ngDb = -100.0f; ngThr = -60.0f; ngHp1.reset(); ngHp2.reset(); ngHp1.setHz (40.0f, sr); ngHp2.setHz (40.0f, sr);
         octG.reset (sr, 0.01f, 0.0f); sOct2.reset (sr, 0.03f, 0.0f); sOct1.reset (sr, 0.03f, 0.0f); sOctU.reset (sr, 0.03f, 0.0f);
         inPeak = outPeak = 0.0f;
-        holdPad.prepare (sr, 0x1234u); dronePad.prepare (sr, 0x5678u); arpSyn.prepare (sr, 0x9abcu); bloom.prepare (sr);
+        holdPad.prepare (sr, 0x1234u); dronePad.prepare (sr, 0x5678u); droneTex.prepare (sr, 0x7531u); arpSyn.prepare (sr, 0x9abcu); bloom.prepare (sr);
         holdState = droneState = 0; capTarget = 0; capLeft = 0; bankRunN = 0; nHeld = 0; droneF = 0.0f;
         swPh = 1.0f; liveDuck = 0.0f; arpLast = -1; arpSeqPos = 0; arpFree = 0.0; arpHadNotes = false; nArpSet = 0; arpVoiceRR = 0; bloomX = 0.0f;
         holdWas = droneWas = false; arpRng = 0x2468aceu;
@@ -1170,6 +1171,7 @@ private:
             if (capTarget == 2) { octBank.captureEnd (tmp, 0); capTarget = 0; }
             droneState = 0;
             dronePad.releaseAll (std::clamp (1.5f * swSec, 1.2f, 8.0f));
+            droneTex.releaseAll (std::clamp (2.0f * swSec, 2.5f, 10.0f));
         }
         holdWas = p.padHold; droneWas = p.padDrone;
         // capture : une a la fois (HOLD d'abord)
@@ -1192,7 +1194,7 @@ private:
                     octbank::OctaveEngine::Note nt[6];
                     const int k = octBank.captureEnd (nt, 6);
                     if (k == 0) st = 1;                                         // rien d'assez stable : on attend la suite
-                    else { if (capTarget == 1) startHold (nt, k, swSec); else startDrone (nt, k, swSec); st = 3; capTarget = 0; }
+                    else { if (capTarget == 1) startHold (nt, k, swSec); else startDrone (nt, k, swSec, p.droneTexture); st = 3; capTarget = 0; }
                 }
             }
             else capTarget = 0;
@@ -1205,10 +1207,13 @@ private:
             if (holdState == 3 && nHeld > 0) { nArpSet = nHeld; for (int k = 0; k < nHeld; ++k) { arpSet[k] = heldF[k]; arpAge[k] = 0; } }
             else
             {
-                // notes jouees : une note entre dans l'arpege apres 15 ms de presence stable (pas les residus d'attaque),
+                // notes jouees : une note entre dans l'arpege apres 25 ms de presence stable (pas les residus d'attaque),
                 // en sort apres 120 ms d'absence ; un harmonique d'une note plus forte n'est jamais une note
                 const int nn = octBank.numNotes();
                 const float amax = octBank.maxNoteA();
+                // niveau de reference des cordes (crete qui redescend comme une corde, ~15 dB/s) : les residus d'une corde presque eteinte
+                // ou d'un bruit de frette ne deviennent jamais des notes
+                arpAref = std::max (amax, arpAref * std::exp (-(float) n / (1.5f * sr)));
                 for (auto& c : arpCand) c.seen = false;
                 for (int j = 0; j < nn; ++j)
                 {
@@ -1217,33 +1222,53 @@ private:
                     const float lf = std::log2 (std::max (1.0f, q.f));
                     ArpCand* best = nullptr; float bd = 0.035f;
                     for (auto& c : arpCand) if (c.used) { const float d = std::abs (std::log2 (c.f) - lf); if (d < bd) { bd = d; best = &c; } }
-                    if (! best) for (auto& c : arpCand) if (! c.used) { c = ArpCand(); c.used = true; best = &c; break; }
+                    // sous le niveau de reference, seule une note deja dans l'arpege continue (elle s'eteint avec sa corde)
+                    if (q.a < 0.04f * arpAref && (best == nullptr || best->present < (int) (0.025f * sr))) continue;
+                    if (! best) for (auto& c : arpCand) if (! c.used) { c = ArpCand(); c.used = true; c.anchor = lf; best = &c; break; }
                     if (! best) continue;
                     best->f = best->present > 0 ? std::exp2 (std::log2 (best->f) + 0.25f * (lf - std::log2 (best->f))) : q.f;   // hauteur lissee
                     best->a = q.a; best->seen = true;
+                    // une note qui glisse (slide, bend large) ou un bruit de frette n'est pas une note stable : elle quitte
+                    // l'arpege jusqu'a ce que sa hauteur se pose a nouveau (25 ms a moins de 20 cents)
+                    if (std::abs (lf - best->anchor) > 0.017f)
+                    {
+                        best->anchor = lf; best->present = 0; best->drift = n;
+                        if (q.a >= 0.25f * amax) arpSlideAge = 0;                 // une corde qui compte glisse : slide en cours
+                    }
                 }
-                const int conf = (int) (0.015f * sr), maxAbs = (int) (0.12f * sr);
+                // confirmation : 25 ms juste apres un coup de mediator, 80 ms sinon (note arrivee par un slide ou un legato :
+                // les hauteurs de passage et les partiels qu'un glissement fait apparaitre ne durent jamais autant)
+                const int conf = (int) ((pickAge < (int) (0.3f * sr) ? 0.025f : 0.080f) * sr), maxAbs = (int) (0.12f * sr);
                 for (auto& c : arpCand)
                 {
                     if (! c.used) continue;
-                    if (c.seen) { c.present += n; c.absent = 0; } else { c.absent += n; if (c.absent > maxAbs) c.used = false; }
+                    if (c.seen) { if (c.drift > 0) c.drift = 0; else c.present += n; c.absent = 0; }
+                    else { c.absent += n; if (c.absent > (int) (0.010f * sr) && c.present < conf) c.present = 0; if (c.absent > maxAbs) c.used = false; }   // presence continue exigee avant confirmation
                 }
+                arpSlideAge += n;
+                // pendant un slide (et 60 ms apres), l'arpege garde les notes d'avant : il ne joue jamais les hauteurs
+                // de passage ni les partiels que le glissement fait apparaitre ; les nouvelles notes entrent une fois posees
+                const bool sliding = arpSlideAge < (int) (0.06f * sr) && nArpSet > 0;
                 // candidats confirmes, du plus fort au plus faible, sans les harmoniques
                 ArpCand* order[8]; int no = 0;
+                if (! sliding) {
                 for (auto& c : arpCand) if (c.used && c.present >= conf) order[no++] = &c;
                 std::sort (order, order + no, [] (const ArpCand* x, const ArpCand* y) { return x->a > y->a; });
                 nArpSet = 0;
                 for (int k = 0; k < no && nArpSet < 6; ++k)
                 {
+                    // harmonique d'une note plus grave, retenue ou encore en train de se poser (fin de slide) : pas une note
                     bool harm = false;
-                    for (int j = 0; j < nArpSet; ++j)
+                    for (auto& lo : arpCand)
                     {
-                        const float r = order[k]->f / arpSet[j], m = std::round (r);
+                        if (! lo.used || &lo == order[k] || lo.f >= order[k]->f || lo.a < 0.05f * order[k]->a) continue;
+                        const float r = order[k]->f / lo.f, m = std::round (r);
                         if (m >= 2.0f && m <= 32.0f && std::abs (r / m - 1.0f) < 0.02f + 0.0008f * m) harm = true;
                     }
                     if (! harm) arpSet[nArpSet++] = order[k]->f;
                 }
                 std::sort (arpSet, arpSet + nArpSet);
+                }
             }
             arpSeqLen = pad::arpSequence (p.arpPattern, nArpSet, p.arpOct, arpSeq, 64);
         }
@@ -1275,8 +1300,30 @@ private:
         for (int j = k; j < 6; ++j) holdPad.v[(size_t) j].release (0.3f);
         nHeld = k;
     }
-    void startDrone (const octbank::OctaveEngine::Note* nt, int, float swSec)
+    void startDrone (const octbank::OctaveEngine::Note* nt, int, float swSec, bool texture)
     {
+        if (texture)
+        {
+            // TEXTURE : six couches harmoniques qui respirent chacune a leur rythme (cycles de 12 a 43 s) et dont
+            // le filtre derive : le bourdon change de couleur en permanence, l'assise grave reste stable
+            const float f0 = nt[0].f; droneF = f0;
+            const float cs = capScale();
+            const float atk = std::max (1.5f, swSec);
+            const auto* L = pad::droneLayers();
+            for (int k = 0; k < 6; ++k)
+            {
+                float f = f0 * L[k].ratio;
+                if (f < 36.0f) { droneTex.v[(size_t) k].release (0.5f); continue; }  // sous-octave trop grave (7 cordes) : la fondamentale suffit
+                if (f > 2500.0f) { droneTex.v[(size_t) k].release (0.5f); continue; }
+                pad::Timbre t { L[k].uni, L[k].det, 0.5f, L[k].sq, 0.0f, L[k].cut, 3500.0f, 0.8f, false, 0.35f, 1.0f };
+                auto& v = droneTex.v[(size_t) k];
+                v.start (f, t, 0.21f * cs * L[k].level, atk * (1.0f + 0.25f * (float) k), -1, 2.5f, 0.0f, 0.0f, sr, false);
+                v.amDepth = L[k].amDepth; v.amInc = L[k].amHz / sr; v.amPh = 0.17f * (float) k;
+                v.lfoInc = (0.03f + 0.013f * (float) k) / sr;
+                v.panL = std::sqrt (1.0f - L[k].pan) ; v.panR = std::sqrt (1.0f + L[k].pan);
+            }
+            return;
+        }
         const float f0 = nt[0].f;                                               // la note la plus grave
         droneF = f0;
         const float atk = std::max (0.6f, swSec);
@@ -1290,6 +1337,7 @@ private:
         holdAud += 0.0008f * ((p.arpOn ? 0.0f : 1.0f) - holdAud);
         if (holdPad.active()) { float a = 0.0f, b = 0.0f; holdPad.render (a, b); pl += a * holdAud; pr += b * holdAud; }
         if (dronePad.active()) dronePad.render (pl, pr);
+        if (droneTex.active()) droneTex.render (pl, pr);
         if (p.arpOn)
         {
             const double beatInc = (double) arpBpm / (60.0 * (double) sr);
@@ -1398,12 +1446,12 @@ public:
     std::atomic<int> arpPlayStep { -1 };                                          // pas en cours (motif STEPS), pour l'editeur
 private:
 
-    pad::PadGroup<6> holdPad; pad::PadGroup<2> dronePad; pad::PadGroup<8> arpSyn; pad::Bloom bloom;
+    pad::PadGroup<6> holdPad; pad::PadGroup<2> dronePad; pad::PadGroup<6> droneTex; pad::PadGroup<8> arpSyn; pad::Bloom bloom;
     int holdState = 0, droneState = 0, capTarget = 0, capLeft = 0, nHeld = 0; long bankRunN = 0; bool holdWas = false, droneWas = false;
     float heldF[6] {}, droneF = 0.0f, swPh = 1.0f, swInc = 0.0f, liveDuck = 0.0f, duckT = 0.0f, duckC = 0.001f, holdAud = 1.0f, bloomX = 0.0f;
-    struct ArpCand { float f = 0.0f, a = 0.0f; int present = 0, absent = 0; bool used = false, seen = false; };
+    struct ArpCand { float f = 0.0f, a = 0.0f, anchor = 0.0f; int present = 0, absent = 0, drift = 0; bool used = false, seen = false; };
     std::array<ArpCand, 8> arpCand {};
-    float arpSet[6] {}; int arpAge[6] {}; bool arpPlay = false; int arpQuiet = 0; long arpLastTrig = -1000000; int nArpSet = 0, arpSeq[64] {}, arpSeqLen = 0, arpSeqPos = 0, arpPrev = -1, arpVoiceRR = 0;
+    float arpSet[6] {}; int arpAge[6] {}; bool arpPlay = false; float arpAref = 0.0f; int arpSlideAge = 1 << 20; int arpQuiet = 0; long arpLastTrig = -1000000; int nArpSet = 0, arpSeq[64] {}, arpSeqLen = 0, arpSeqPos = 0, arpPrev = -1, arpVoiceRR = 0;
     long arpLast = -1, arpClock = 0; double arpFree = 0.0; bool arpHadNotes = false, arpSynced = false; float arpBpm = 120.0f, arpSwSec = 0.0f; std::uint32_t arpRng = 1u;
 
     // ------------------------------------------------------------------ moteurs : enveloppes

@@ -1,5 +1,12 @@
 # Synthetika - historique des modifications
 
+## 1.7.0 (20 déc. 2026)
+- Attaque instantanée façon Boss SY / EHX 9 : pendant l'identification de la note (15 à 45 ms), le synthé ne laisse plus passer la guitare brute mais la corde transformée en onde de synthé (fondamentale isolée, mise au carré, filtrée selon le moteur), avec 30 % du clic du médiator. Le timbre de l'attaque ressemble désormais au son de la note (0,89 à 0,94 contre 0,58 à 0,65 mesuré), et le son est là dès la première milliseconde.
+- Corrigé : sur les notes graves jouées depuis le silence, l'attaque était détectée sur son tout premier clic, avant que la corde monte ; elle n'était pas reconnue comme un vrai coup de médiator et le synthé seul restait muet jusqu'à 36 ms. L'attaque est maintenant confirmée pendant 4 ms d'après le niveau d'avant la note, et le remplissage dure jusqu'à 50 ms.
+- Claquement de filtre de chaque note dosé par la force de l'attaque (vélocité) : 45 % sur une note effleurée, 100 % sur une attaque franche.
+- SOLO et STRINGS tiennent davantage (sustain des pédales synthé) : +4 dB sur la fin de la note, même niveau sur une attaque franche. Creux de son du SOLO sur la prise DI : 211 par minute contre 208 (DEEP inchangé, 39).
+- Mesuré : suivi de hauteur, justesse (4,4 % sur la prise DI), grille de 122 transitions, effleurements et CPU inchangés.
+
 ## 1.6.0 (20 déc. 2026)
 - Nouveau potard GATE (noise gate façon NGATE) dans le bandeau du haut, à gauche d'INPUT (GATE, INPUT, MIX et OUTPUT désormais à égale distance), avec sa LED verte (allumée quand le son passe) : seuil de -90 à -20 dBFS, OFF au minimum, -60 dB par défaut. Détecteur sur la guitare, ouverture instantanée (0,3 ms), hystérésis 4 dB, maintien 50 ms, fermeture en fondu de 120 ms vers le silence complet. Il coupe guitare, synthé et octaver avant les effets (les queues de la Gated Reverb restent naturelles). Automatisable et assignable en MIDI Learn ; il ne fait pas partie des presets (réglage propre à la guitare et à la chaîne).
 - Le fondu automatique de fin de note de la 1.5.2 est retiré : le GATE le remplace. Les notes tiennent de nouveau ~2,2 à 2,4 s (au lieu de ~1,8 s). Le synthé ne démarre toujours que sur une attaque (jamais sur un souffle ou une ronflette).

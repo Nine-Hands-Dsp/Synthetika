@@ -15,7 +15,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = sys.argv[1]
 OUT = sys.argv[2]
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 TMP = os.path.join(os.path.dirname(os.path.abspath(OUT)), "_notice_tmp"); os.makedirs(TMP, exist_ok=True)
 ASSETS = os.path.join(ROOT, "tools", "manual_assets")
 FONTS = os.path.join(ASSETS, "fonts")
@@ -163,16 +163,17 @@ def story():
                        P("ENGINE SELECT", "h2")] + bullets([
                        "<b>DEEP</b> : basse lourde et franche, onde quasi carrée renforcée sur la fondamentale, petit claquement de filtre à chaque note, plus brillante quand vous attaquez fort.",
                        "<b>VINTAGE</b> : deux dents de scie désaccordées + sous-octave dans un filtre 4 pôles qui s'ouvre à l'attaque puis se referme : le « wow » analogique, plus brillant quand vous attaquez fort.",
-                       "<b>SOLO</b> : impulsion à largeur modulée + scie, filtre résonant et saturation, attaque immédiate : lead qui chante et tranche.",
-                       "<b>STRINGS</b> : ensemble de trois scies au désaccord animé et une octave, passé dans un ensemble stéréo façon string machine (Solina, ARP) : nappe large et mouvante, attaque lente et relâchement long.",
+                       "<b>SOLO</b> : impulsion à largeur modulée + scie, filtre résonant et saturation, attaque immédiate et sustain allongé : lead qui chante et tranche.",
+                       "<b>STRINGS</b> : ensemble de trois scies au désaccord animé et une octave, passé dans un ensemble stéréo façon string machine (Solina, ARP) : nappe large et mouvante, attaque lente, sustain allongé et relâchement long.",
                        "<b>HARMONY</b> : la note jouée plus une ou deux voix (scie + carré) à des intervalles réglables.",
-                       "Chaque voix dérive très lentement (±2 cents), comme un oscillateur analogique : jamais deux notes rigoureusement identiques."], "tip") + [
+                       "Chaque voix dérive très lentement (±2 cents), comme un oscillateur analogique : jamais deux notes rigoureusement identiques.",
+                       "Le claquement de filtre de chaque note suit la force de l'attaque, comme la vélocité d'un clavier : une note effleurée s'ouvre peu, une attaque franche claque."], "tip") + [
                        P("INTERVAL 1 / 2", "h2"),
                        P("Actifs en mode Harmony (grisés sinon). Chaque intervalle se règle de −24 à +24 demi-tons : flèches, molette, ou clic sur l'écran pour ouvrir le <b>tambour</b> (molette puis clic, Entrée pour valider, Échap pour annuler). +12 = une octave au-dessus, −12 = une octave en dessous. INTERVAL 2 peut être coupé (<i>OFF</i>) ; avec les deux voix, vous entendez trois voix de synthé.")],
                       img(synth_img, 52 * mm)]], colWidths=[W - 56 * mm, 56 * mm], style=[("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (0, 0), 0)]))
     f.append(P("Jouer Synthetika", "h2"))
     f += bullets(["Suivi de hauteur : de F0 (≈ 20 Hz : guitares 7 et 8 cordes accordées très bas, basse 5 cordes) jusqu'au-dessus de C6. Chaque attaque est détectée : la nouvelle note démarre directement à la bonne hauteur, sans glissement (≈ 15 ms sur une guitare, environ une à deux périodes de la note dans le grave).",
-                  "Attaque instantanée : sur un vrai coup de médiator, le synthé laisse passer l'attaque de la guitare le temps d'identifier la note, puis se fond dans la note du synthé ; la note qui sonnait baisse légèrement (3 dB) pendant ce temps. Un effleurement, un frottement ou une main posée sur les cordes ne coupe jamais le son (sauf Strings, qui garde sa montée lente).",
+                  "Attaque instantanée, façon Boss SY / EHX 9 : sur un vrai coup de médiator, pendant le temps d'identifier la note, le son vient directement de la corde transformée en onde de synthé (fondamentale isolée, mise au carré, filtrée comme le moteur choisi), avec un peu du clic du médiator : un son de synthé dès la première milliseconde, même sur les notes les plus graves, qui se fond dans l'oscillateur dès que la hauteur est connue ; la note qui sonnait baisse légèrement (3 dB) pendant ce temps. Un effleurement, un frottement ou une main posée sur les cordes ne coupe jamais le son (sauf Strings, qui garde sa montée lente).",
                   "Bends, vibratos, slides et legato (hammer-on, pull-off) sont suivis en continu, analyse toutes les 1,5 ms ; quand la hauteur file régulièrement (slide, vibrato), le synthé anticipe le retard d'analyse et suit le doigt ; un saut d'octave parasite est filtré.",
                   "Signal trop faible : montez INPUT.",
                   "Arpèges laissés sonner : à chaque attaque, la note jouée est identifiée en comparant le son juste après et juste avant ; les cordes qui sonnent encore ne la troublent pas. Sur un accord plaqué, le synthé ne suit qu'une note.",

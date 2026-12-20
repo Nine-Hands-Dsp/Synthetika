@@ -673,8 +673,9 @@ public:
         envFast = envSlow = 0; amp = 0; lvlPeak = lvl = 0; gateOn = false; synDc[0].reset(); synDc[1].reset(); fEnv = 0; logF = std::log2 (110.0f); logFTarget = logF; haveNote = false;
         holdN = 0; waitN = 0; onsetN = 0; candVotes = 0; candLog = 0;
         armN = (int) (0.2f * (float) sampleRate); pickWarm = (int) (0.03f * (float) sampleRate);
-        strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.030f * sr);
+        strongPick = false; pickAge = 1 << 20; fillMaxN = (int) (0.050f * sr); pickConfirmN = (int) (0.004f * sr); pickRef = 0.0f;
         slope = lead = 0.0f; slopeC = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRate)); leadC = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
+        dvLp[0].setHz (900.0f, sr); dvLp[1].setHz (900.0f, sr); dvLp[0].reset(); dvLp[1].reset(); dvEnv = 0.0f; dvRelC = std::exp (-1.0f / (0.020f * sr)); dvCol[0].reset(); dvCol[1].reset(); dvColEng = -1;
         fillAmt = 0.0f; fillUpC = 1.0f - std::exp (-1.0f / (0.0005f * sr)); fillDnC = 1.0f - std::exp (-1.0f / (0.006f * sr));
         inHp.set (15.0f, 0.7f, sr); onHp.set (1800.0f, 0.7f, sr); hfFast = hfSlow = 0; hfRing.fill (0.0f); lfRing.fill (0.0f); lfFast = lfSlow = 0; hfPos = hfTick = 0;
         const int maxD = (int) (sr * 1.15f) + 8;
@@ -744,6 +745,12 @@ public:
         int ord[3]; orderOf (p.order, ord);
         wantEng = std::clamp (p.engine, 0, 4);
         const EngineSpec& es = spec (curEng);
+        const bool sustainHi = curEng == 2 || curEng == 3;
+        if (dvColEng != curEng)
+        {
+            static const float colHz[5] = { 1500.0f, 2400.0f, 3600.0f, 3000.0f, 3000.0f };   // Deep sombre ... Solo brillant
+            dvCol[0].setHz (colHz[curEng], sr); dvCol[1].setHz (colHz[curEng] * 1.6f, sr); dvColEng = curEng;
+        }
         const float xfStep = 1.0f / (0.008f * sr);
         const float atkC = std::exp (-1.0f / (es.attack * sr)), relC = std::exp (-1.0f / (es.release * sr));
         const float fEnvC = std::exp (-1.0f / (es.filterDecay * sr));
@@ -821,6 +828,7 @@ public:
                 // vrai coup de mediator (forte montee) ou simple frottement / effleurement de corde : seul un vrai coup
                 // coupe la note en cours et laisse passer l'attaque de la guitare
                 strongPick = envFast > 2.4f * envSlow + 0.002f || hfFast > 3.0f * hfSlow + 2.0e-6f || lfFast > 2.6f * lfSlow + 4.0e-6f;
+                pickRef = envSlow;                                              // niveau d'avant l'attaque (pour la confirmer juste apres)
                 pickAge = 0;
                 waitN = (haveNote && gateOn && amp > 0.0005f) ? 0 : waitMax;     // une note sonne : elle continue jusqu'a l'identification
 #ifdef SYN_DEBUG
@@ -829,6 +837,10 @@ public:
                 tracker.onset();
                 envSlow = envFast; hfRing.fill (hfFast); lfRing.fill (lfFast);                             // nouvelle reference : une seule detection par coup de mediator
             }
+            // l'attaque est souvent detectee sur son tout premier clic (aigus, infra-grave), avant que la corde ait monte :
+            // on la confirme pendant 4 ms d'apres le niveau d'avant l'attaque (corde grave : avant, ni attaque transmise
+            // ni bascule de note, jusqu'a 36 ms de silence au debut d'une note grave en synthe seul)
+            if (! strongPick && pickAge < pickConfirmN && envFast > 2.4f * pickRef + 0.002f) strongPick = true;
             if (onsetN > 0) --onsetN;
 
             // ---- suivi de hauteur
@@ -861,7 +873,9 @@ public:
                     if (candVotes >= need)
                     {
                         if (newNote || waitN > 0 || jump > 0.06f) { logF = lf; slope = lead = 0.0f; }   // la note change d un coup, sans glissement
-                        if (ident) { fEnv = 1.0f; noteMax = envFast; }                   // claquement de filtre sur la note jouee
+                        // claquement de filtre sur la note jouee, dose par la force de l'attaque (comme la velocite d'un
+                        // clavier) : une note effleuree s'ouvre peu, une attaque franche claque
+                        if (ident) { fEnv = 0.45f + 0.55f * std::min (1.0f, envFast * 4.0f); noteMax = envFast; }
 #ifdef SYN_DEBUG
                         if (std::abs (lf - logFTarget) > 0.5f) std::printf ("  SAUT %.1f -> %.1f Hz ident %d newNote %d waitN %d votes %d need %d busy %d\n", std::exp2 (logFTarget), f, (int) ident, (int) newNote, waitN, candVotes, need, (int) tracker.busy());
 #endif
@@ -894,7 +908,9 @@ public:
             // une attaque forte ne fait plus saturer la suite de la chaine, une note douce reste presente
             lvlPeak = ax > lvlPeak ? ax + (lvlPeak - ax) * lvlAtkC : ax + (lvlPeak - ax) * lvlRelC;
             lvl += lvlSmC * (lvlPeak - lvl);
-            const float lvlC = 0.75f * (1.0f - std::exp (-3.5f * lvl));          // ~2,6 x le niveau aux faibles niveaux, plafonne a 0,75
+            // SOLO et STRINGS tiennent davantage (lead qui chante, nappe), comme le sustain des pedales synthe : +4 dB sur
+            // la fin de la note, meme niveau sur une attaque franche ; DEEP, VINTAGE et HARMONY gardent le pince de la corde
+            const float lvlC = sustainHi ? 0.58f * (1.0f - std::exp (-6.0f * lvl)) : 0.75f * (1.0f - std::exp (-3.5f * lvl));
             // ---- NOISE GATE (potard GATE, facon NGATE en mode HARD) : detecteur de crete sur la guitare, seuil a hysteresis
             // de 4 dB, maintien 50 ms, ouverture instantanee (0,3 ms), fermeture en fondu (120 ms) vers le silence complet
             {
@@ -960,12 +976,24 @@ public:
                 synR = norm * comp * (c * (1.0f - 0.5f * mm) + sh * 0.5f * mm) * amp * synOn * engXf;
             }
 
-            // attaque instantanee : pendant les quelques ms ou la note est identifiee (depuis le silence), le synthe laisse
-            // passer l'attaque du mediator de la guitare, puis se fond dans la note du synthe (aucun trou au debut de la note)
+            // attaque instantanee, facon Boss SY / EHX 9 : pendant les quelques ms ou la note est identifiee, le son vient
+            // directement de la corde, transforme en onde de synthe (fondamentale isolee puis mise au carre, filtree comme
+            // le moteur), avec un peu du clic du mediator ; il suit la corde a l'echantillon pres (aucune latence) puis se
+            // fond dans l'oscillateur des que la hauteur est connue
             {
-                const float fillT = (strongPick && pickAge < fillMaxN && (waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;   // 30 ms au plus
+                const float y = dvLp[1].lp (dvLp[0].lp (x));
+                const float ay = std::abs (y);
+                dvEnv = ay > dvEnv ? ay : ay + (dvEnv - ay) * dvRelC;
+                const float sq = std::tanh (5.0f * y / (dvEnv + 1.0e-5f));    // carre arrondi aux passages par zero de la corde
+                const float col = dvCol[1].lp (dvCol[0].lp (sq));            // couleur du moteur
+                const float fillT = (strongPick && pickAge < fillMaxN && (waitN > 0 || (haveNote && tracker.busy())) && envFast > 0.002f && curEng != 3) ? 1.0f : 0.0f;
                 fillAmt += (fillT > fillAmt ? fillUpC : fillDnC) * (fillT - fillAmt);
-                if (fillAmt > 1.0e-4f) { synL += 0.85f * fillAmt * xl * synOn; synR += 0.85f * fillAmt * xr * synOn; }
+                if (fillAmt > 1.0e-4f)
+                {
+                    const float lf = std::max (lvlC, 0.75f * (1.0f - std::exp (-2.8f * envFast)));   // niveau immediat de la corde
+                    const float d = 0.42f * lf * col * synOn * fillAmt;        // meme niveau que la voix du synthe
+                    synL += d + 0.30f * fillAmt * xl * synOn; synR += d + 0.30f * fillAmt * xr * synOn;
+                }
             }
             synL = synDc[0].run (synL); synR = synDc[1].run (synR);
             // STRINGS : ensemble stereo integre, comme les string machines (Solina, ARP) : nappe large et mouvante
@@ -1327,7 +1355,8 @@ private:
     int holdN = 0, waitN = 0, onsetN = 0, candVotes = 0;
     bool dOnSeen = false; Chorus chorus, ensemble; float chorusDepthS = 0.0f;
     int armN = 9600, pickWarm = 0;
-    bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440;
+    OnePole dvLp[2], dvCol[2]; float dvEnv = 0.0f, dvRelC = 0.999f; int dvColEng = -1;
+    bool strongPick = false; int pickAge = 1 << 20, fillMaxN = 1440, pickConfirmN = 192; float pickRef = 0.0f;
     float slope = 0.0f, lead = 0.0f, slopeC = 0.001f, leadC = 0.001f, modLfo = 0.0f, noteMax = 0.0f, fillAmt = 0.0f, fillUpC = 0.5f, fillDnC = 0.005f;
 
     Smooth sMix, sSynMix, sIn, sOut, sDist, sModD, sModM, sRingHz, sRingM, sCrHz, sBits, sVerbMs, sVerbM, sActive;

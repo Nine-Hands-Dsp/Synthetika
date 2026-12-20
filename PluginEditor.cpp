@@ -55,7 +55,7 @@ namespace
                                      "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
                                      "order", "footswitch", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack",
                                      "swell", "padHold", "padDrone", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
-                                     "arpGate", "arpSwing", "arpLength", "arpStepMode", "droneMode" };
+                                     "arpGate", "arpSwing", "arpLength", "arpStepMode", "droneMode", "droneTime" };
     constexpr int numWatch = (int) (sizeof (watchIds) / sizeof (watchIds[0]));
 
     Rectangle<float> centred (Point<float> c, float w, float h) { return { c.x - w * 0.5f, c.y - h * 0.5f, w, h }; }
@@ -982,8 +982,12 @@ String SynthetikaEditor::statusText (const String& id) const
         const float t = proc.plain ("verbTime") * 0.001f;
         return t >= 0.985f ? String ("BLOOM  FREEZE") : "BLOOM  " + String (synthetika::pad::Bloom::decaySeconds (t), 1) + " S";
     }
-    if (id == "padDrone" || id == "droneMode")
-        return String (id == "padDrone" && proc.plain ("padDrone") < 0.5f ? "DRONE  OFF" : "DRONE  ") + (id == "padDrone" && proc.plain ("padDrone") < 0.5f ? String() : (roundToInt (proc.plain ("droneMode")) == 0 ? String ("TEXTURE") : String ("NOTE")));
+    if (id == "padDrone" || id == "droneMode" || id == "droneTime")
+    {
+        if (id == "padDrone" && proc.plain ("padDrone") < 0.5f) return "DRONE  OFF";
+        static const char* durs[6] = { "2 S", "5 S", "10 S", "20 S", "30 S", "60 S" };
+        return roundToInt (proc.plain ("droneMode")) == 0 ? "DRONE  TEXTURE  " + String (durs[jlimit (0, 5, roundToInt (proc.plain ("droneTime")))]) : String ("DRONE  NOTE (FREEZE)");
+    }
     if (id == "arpTempo" && proc.plain ("arpTempo") < 0.5f) return "ARP TEMPO  HOST (PROJECT)";
     return (name + "  " + prm->getCurrentValueAsText()).toUpperCase();
 }
@@ -1374,6 +1378,23 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
         menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
         const String lid (SynthetikaProcessor::learnDef (learnIdx).id);
         if (lid.startsWith ("arp")) { menu.addSeparator(); menu.addItem (1300, "Edit arpeggio steps..."); }
+        if (lid == "padDrone")
+        {
+            // reglages du drone : seulement ici, au clic droit sur l'interrupteur DRONE
+            const int dm = roundToInt (proc.plain ("droneMode")), dt = roundToInt (proc.plain ("droneTime"));
+            menu.addSeparator();
+            menu.addSectionHeader ("Drone sound");
+            NineHandsMenu::addItem (menu, 1311, "Note (freeze of the played note)", NineHandsMenu::icoDot, true, dm == 1);
+            NineHandsMenu::addItem (menu, 1310, "Texture (each note played stacks up)", NineHandsMenu::icoDot, true, dm == 0);
+            PopupMenu dur;
+            const char* durs[6] = { "2 s", "5 s", "10 s", "20 s", "30 s", "60 s" };
+            for (int i = 0; i < 6; ++i) NineHandsMenu::addItem (dur, 1320 + i, durs[i], NineHandsMenu::icoDot, true, dt == i);
+            menu.addSubMenu ("Texture note length", dur, dm == 0);
+            const int li2 = SynthetikaProcessor::learnIndexOf ("droneMode"), li3 = SynthetikaProcessor::learnIndexOf ("droneTime");
+            menu.addSeparator();
+            menu.addItem (1000 + li2, "MIDI Learn: Drone Sound (" + ccText (li2) + ")", true, lt == li2);
+            menu.addItem (1000 + li3, "MIDI Learn: Drone Time (" + ccText (li3) + ")", true, lt == li3);
+        }
         return menu;
     }
 
@@ -1391,14 +1412,6 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
         for (int i = 0; i < c->choices.size(); ++i) order.addItem (60 + i, c->choices[i], true, c->getIndex() == i);
     menu.addSubMenu ("Settings", order);
     menu.addItem (1300, "Edit arpeggio steps...");
-    {
-        PopupMenu dr;
-        dr.addSectionHeader ("Drone sound");
-        const int dm = roundToInt (proc.plain ("droneMode"));
-        NineHandsMenu::addItem (dr, 1310, "Texture (evolving drone)", NineHandsMenu::icoDot, true, dm == 0);
-        NineHandsMenu::addItem (dr, 1311, "Note (held note)", NineHandsMenu::icoDot, true, dm == 1);
-        menu.addSubMenu ("Drone sound", dr);
-    }
     menu.addSeparator();
 
     PopupMenu midi;
@@ -1442,5 +1455,6 @@ void SynthetikaEditor::showContextMenu (int learnIdx)
             else if (r == 1201) { pr.learnTarget.store (-1); pr.resetMidiMap(); }
             else if (r == 1300) ed.openArpEditor();
             else if (r == 1310 || r == 1311) { ed.setChoice ("droneMode", r - 1310); ed.showStatus ("droneMode"); }
+            else if (r >= 1320 && r < 1326) { ed.setChoice ("droneTime", r - 1320); ed.showStatus ("droneTime"); }
         });
 }

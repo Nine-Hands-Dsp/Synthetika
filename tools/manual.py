@@ -15,7 +15,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = sys.argv[1]
 OUT = sys.argv[2]
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 TMP = os.path.join(os.path.dirname(os.path.abspath(OUT)), "_notice_tmp"); os.makedirs(TMP, exist_ok=True)
 ASSETS = os.path.join(ROOT, "tools", "manual_assets")
 FONTS = os.path.join(ASSETS, "fonts")
@@ -203,12 +203,14 @@ def story():
     f.append(P("HOLD", "h2"))
     f.append(P("Allumez HOLD pendant qu'un accord sonne (ou juste avant de le jouer) : il est capturé en 60 ms puis tenu sans fin. Le synthé joué en direct s'efface en fondu et vous jouez la guitare par-dessus (MIX du synthé vers 50 à 70 % pour l'entendre). La nappe garde le niveau de votre jeu au moment de la capture et le timbre du moteur choisi. Éteignez HOLD pour la laisser s'éteindre en fondu ; rallumez-le pour capturer un autre accord. HOLD et DRONE se jouent au pied : assignez-les en MIDI Learn à des footswitchs (ils ne font pas partie des presets)."))
     f.append(P("DRONE", "h2"))
-    f.append(P("La note la plus grave de ce qui sonne (ou de la prochaine note jouée) est tenue en bourdon, avec son octave basse (ou haute sur une corde très grave), pendant que le synthé continue au-dessus. Idéal pour jouer des mélodies sur une note pédale."))
+    f.append(P("La note la plus grave de ce qui sonne (ou de la prochaine note jouée) devient un bourdon, pendant que le synthé continue au-dessus. Idéal pour jouer des mélodies sur une note pédale. Deux sons au choix, dans clic droit &gt; <b>Drone sound</b> (ou en MIDI Learn) ; la ligne d'état affiche DRONE TEXTURE ou DRONE NOTE :"))
+    f += bullets(["<b>Texture</b> (par défaut) : un vrai drone vivant, à six couches accordées sur la note (sous-octave, fondamentale, quinte, octave, douzième et double octave). Chaque couche respire à son rythme (cycles de 12 à 43 s) et son filtre dérive : le bourdon change de couleur en permanence, sans jamais tourner en boucle, avec une légère ouverture stéréo. Il s'installe en 1,5 s au moins (plus avec SWELL) et s'éteint en 2,5 à 10 s.",
+                  "<b>Note</b> : la note tenue telle quelle, avec son octave basse (ou haute sur une corde très grave), dans le timbre du moteur : une sorte de freeze de la note."], "tip")
     f.append(P("ARP (arpégiateur)", "h2"))
     f.append(P("Allumez ARP : les notes qui sonnent sont jouées l'une après l'autre (avec HOLD, celles de l'accord tenu). Le synthé joué en direct s'efface, l'arpège prend sa place et suit la force de votre jeu."))
     f += bullets(["<b>PATTERN</b> (écran de gauche) : UP, DOWN, UP/DN, DN/UP, RAND, CHORD (tout l'accord à chaque pas) ou STEPS (motif programmé). Écran de droite : 1 à 3 octaves, ou <b>EDIT</b> en motif STEPS.",
                   "<b>RATE</b> : valeur de note (1/4, 1/8., 1/8, 1/8T, 1/16, 1/16T, 1/32) et tempo : <b>HOST</b> suit le tempo du projet et se cale sur la mesure quand le projet joue, sinon choisissez un tempo de 40 à 240 BPM.",
-                  "Une note n'entre dans l'arpège qu'après 15 ms de présence stable ; les harmoniques des cordes ne sont jamais pris pour des notes."], "tip")
+                  "Une note n'entre dans l'arpège qu'après 25 ms de présence stable (80 ms si elle arrive par un slide ou un legato) ; les harmoniques des cordes et les hauteurs de passage d'un slide ne sont jamais pris pour des notes : pendant un glissement, l'arpège garde les notes d'avant."], "tip")
     f.append(P("Motif STEPS : l'éditeur de pas", "h2"))
     f.append(KeepTogether([img(arpedit_img, W * 0.92), P("Cliquez EDIT (ou clic droit &gt; Edit arpeggio steps…) pour ouvrir l'éditeur ; Échap, la croix ou un clic dehors le ferment.", "small")]))
     f += bullets(["<b>Mode</b> : <b>CHORD NOTES</b>, chaque pas joue une note de l'accord, 1 = la plus grave, jusqu'à 6, ou ALL pour tout l'accord (si l'accord a moins de notes, le motif repart de la plus grave une octave au-dessus) ; <b>INTERVALS</b>, chaque pas joue n'importe quel intervalle de −12 à +24 demi-tons depuis la note la plus grave jouée ou tenue : vous écrivez un riff, il se transpose tout seul sur la note jouée.",
@@ -246,7 +248,7 @@ def story():
     rows = [["N°", "Preset", "Moteur", "Effets", "Description"]]
     for i, (n, e, fx, d) in enumerate(FACTORY): rows.append([str(i + 1), "<b>" + n + "</b>", e, fx, d])
     f.append(table(rows, [7 * mm, 27 * mm, 25 * mm, 55 * mm, W - 114 * mm], small=True))
-    f.append(P("Les presets utilisateur sont des fichiers <i>.preset</i> à partager ou à copier entre ordinateurs : <i>%APPDATA%\\Nine Hands DSP\\Synthetika\\User Presets</i> (Windows), <i>~/Library/Application Support/Nine Hands DSP/Synthetika/User Presets</i> (macOS). Ils gardent moteur et intervalles, ordre des effets, interrupteurs (TRACK et BLOOM compris, pas HOLD ni DRONE), PRE / POST et mode, l'Octaver, SWELL, tous les réglages de l'arpège et le motif STEPS, tous les potards sauf GATE, MIX du synthé, INPUT, OUTPUT et MIX global."))
+    f.append(P("Les presets utilisateur sont des fichiers <i>.preset</i> à partager ou à copier entre ordinateurs : <i>%APPDATA%\\Nine Hands DSP\\Synthetika\\User Presets</i> (Windows), <i>~/Library/Application Support/Nine Hands DSP/Synthetika/User Presets</i> (macOS). Ils gardent moteur et intervalles, ordre des effets, interrupteurs (TRACK et BLOOM compris, pas HOLD ni DRONE, mais le son du drone), PRE / POST et mode, l'Octaver, SWELL, tous les réglages de l'arpège et le motif STEPS, tous les potards sauf GATE, MIX du synthé, INPUT, OUTPUT et MIX global."))
     f.append(P("10. Conseils d'utilisation", "h1"))
     f += bullets(["Dans Reaper, placez Synthetika sur la piste guitare <b>avant</b> Ampire et Impulse ; pour un son de synthé pur, contournez l'ampli ou utilisez une capture propre.",
                   "Utilisez le buffer le plus bas qui reste stable : la détection prend environ 15 ms sur une guitare (l'attaque du médiator comble ce temps), la carte son et les autres plugins en ajoutent.",

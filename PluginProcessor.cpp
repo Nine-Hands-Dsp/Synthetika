@@ -100,6 +100,7 @@ const SynthetikaProcessor::LearnDef& SynthetikaProcessor::learnDef (int i)
         { "arpSwing",  "Arp Swing",      learnContinuous },
         { "arpLength", "Arp Steps",      learnSelector },
         { "arpStepMode","Arp Step Mode", learnSelector },
+        { "droneMode", "Drone Sound",    learnSelector },
     };
     return defs[jlimit (0, numLearn - 1, i)];
 }
@@ -167,6 +168,7 @@ AudioProcessorValueTreeState::ParameterLayout SynthetikaProcessor::createLayout(
     fl ("swell", "Swell", { 0.0f, 100.0f, 0.01f }, d.swell, [] (float v, int) { const float s = synthetika::Engine::swellSeconds (v * 0.01f); return s <= 0.0f ? String ("OFF") : (s < 1.0f ? String (roundToInt (s * 1000.0f)) + " ms" : String (s, 1) + " s"); });
     bl ("padHold", "Hold", false);
     bl ("padDrone", "Drone", false);
+    ch ("droneMode", "Drone Sound", { "Texture", "Note" }, d.droneMode);
     bl ("arpOn", "Arpeggiator On", d.arpOn);
     ch ("arpPattern", "Arp Pattern", { "Up", "Down", "Up/Down", "Down/Up", "Random", "Chord", "Steps" }, d.arpPattern);
     fl ("arpGate", "Arp Gate", { 5.0f, 100.0f, 0.01f }, d.arpGate, pct);
@@ -188,12 +190,12 @@ static const char* const rawIds[] = { "input", "mix", "output", "synthOn", "synt
                                       "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix",
                                       "order", "footswitch", "midiFsMode", "octOn", "oct2", "oct1", "octUp", "gate", "ringTrack",
                                       "swell", "padHold", "padDrone", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
-                                      "arpGate", "arpSwing", "arpLength", "arpStepMode" };
+                                      "arpGate", "arpSwing", "arpLength", "arpStepMode", "droneMode" };
 
 enum { rIn, rMix, rOut, rSynOn, rSynMix, rEng, rInt1, rInt2, rDistOn, rDistGain, rDistMode, rDistPos, rModOn, rModDepth, rModMix, rRingOn, rRingFreq, rRingMix,
        rCrushOn, rCrush, rBits, rVerbOn, rVerbTime, rVerbMix, rOrder, rFs, rMidiFs, rOctOn, rOct2, rOct1, rOctUp, rGate, rRingTrack,
        rSwell, rHold, rDrone, rArpOn, rArpPat, rArpRate, rArpOct, rArpTempo, rBloom,
-       rArpGate, rArpSwing, rArpLen, rArpMode, numRaw };
+       rArpGate, rArpSwing, rArpLen, rArpMode, rDroneMode, numRaw };
 static_assert (numRaw == (int) (sizeof (rawIds) / sizeof (rawIds[0])) && numRaw <= 48,   /* taille de raw[] dans PluginProcessor.h */ "rawIds, enum et taille de raw[] doivent correspondre");
 
 SynthetikaProcessor::SynthetikaProcessor()
@@ -374,6 +376,7 @@ void SynthetikaProcessor::readParams (synthetika::Params& p)
     p.swell     = cont (32, rSwell) * 0.01f;
     p.padHold   = rv (rHold) > 0.5f;
     p.padDrone  = rv (rDrone) > 0.5f;
+    p.droneTexture = roundToInt (rv (rDroneMode)) == 0;
     p.arpOn     = rv (rArpOn) > 0.5f;
     p.arpPattern = jlimit (0, synthetika::pad::ArpSpec::numPatterns - 1, roundToInt (rv (rArpPat)));
     p.arpGate   = cont (41, rArpGate) * 0.01f;
@@ -448,6 +451,7 @@ void SynthetikaProcessor::applyPreset (const SynthPreset& p)
     setParamValue ("arpTempo", p.arpTempo <= 0 ? 0.0f : (float) (p.arpTempo - 39)); setParamValue ("verbBloom", p.verbBloom ? 1.0f : 0.0f);
     setParamValue ("arpGate", p.arpGate); setParamValue ("arpSwing", p.arpSwing); setParamValue ("arpLength", (float) (p.arpLength - 1));
     setParamValue ("arpStepMode", p.arpStepInterval ? 1.0f : 0.0f);
+    setParamValue ("droneMode", (float) p.droneMode);
     setArpSeqText (p.arpSeq != nullptr ? String (p.arpSeq) : defaultArpSeq());
 }
 
@@ -519,7 +523,7 @@ static const char* const presetParamIds[] = { "input", "mix", "output", "synthOn
                                               "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix", "order",
                                               "octOn", "oct2", "oct1", "octUp", "ringTrack",
                                               "swell", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
-                                              "arpGate", "arpSwing", "arpLength", "arpStepMode" };   // octaver et TRACK (1.8.0), nappes et arpege (1.9.0)
+                                              "arpGate", "arpSwing", "arpLength", "arpStepMode", "droneMode" };   // octaver et TRACK (1.8.0), nappes et arpege (1.9.0)
 
 bool SynthetikaProcessor::saveUserPreset (const String& nameIn)
 {

@@ -548,7 +548,7 @@ void SynthetikaProcessor::getStateInformation (MemoryBlock& dest)
     presets.store (state);
     state.setProperty ("arpSeq", arpSeqText(), nullptr);
     for (int i = 0; i < numLearn; ++i) state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
-    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
 void SynthetikaProcessor::setStateInformation (const void* data, int size)
@@ -556,7 +556,6 @@ void SynthetikaProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            ownSize.load (*xml);
             auto state = ValueTree::fromXml (*xml);
             for (int i = 0; i < numLearn; ++i) ccMap[i].store (jlimit (-1, 127, (int) state.getProperty (String ("cc_") + learnDef (i).id, -1)));
             apvts.replaceState (state);

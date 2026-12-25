@@ -426,7 +426,7 @@ SynthetikaEditor::SynthetikaEditor (SynthetikaProcessor& p)
     setOpaque (true);
     // taille a la reouverture : celle de cette instance si elle a deja ete ouverte, sinon la taille par defaut choisie
     // (lue AVANT le premier setSize, qui passe par resized() et ecraserait la valeur memorisee)
-    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    // taille de la fenetre : celle choisie pour elle (le temps de la session), sinon la taille par defaut
     sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setScaledHeight (h); });
     sizeReady = true;
     rebuildCaches();

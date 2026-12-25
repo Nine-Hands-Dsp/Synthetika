@@ -95,7 +95,7 @@ public:
 
     // ---------------- affichage ----------------
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, trackedHz { 0.0f }, gateLevel { 0.0f };
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     // motif STEPS de l'arpegiateur : 16 pas (pad::ArpStep::pack), lus sans verrou par le thread audio
     std::atomic<std::uint32_t> arpSteps[16];
     juce::String arpSeqText() const;

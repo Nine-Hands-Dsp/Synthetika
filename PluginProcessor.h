@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "SynthDSP.h"
+#include "NineHandsPresets.h"
 
 //==============================================================================
 // SYNTHETIKA (NINE HANDS | DSP) - synthe guitare.
@@ -56,23 +57,21 @@ public:
     static int getNumFactoryPresets();
     static const SynthPreset& getFactoryPreset (int i);
     int getNumPrograms() override { return getNumFactoryPresets(); }
-    int getCurrentProgram() override { return juce::jmax (0, factoryIndex.load()); }
+    int getCurrentProgram() override { return juce::jmax (0, currentPreset.load()); }
     void setCurrentProgram (int i) override;
     const juce::String getProgramName (int i) override { return getFactoryPreset (i).name; }
     void changeProgramName (int, const juce::String&) override {}
 
     void applyFactoryPreset (int i);
-    static juce::File userPresetFolder();
-    juce::StringArray userPresetNames() const;                 // noms tries
-    bool saveUserPreset (const juce::String& name);
-    bool loadUserPreset (const juce::String& name);
-    bool deleteUserPreset (const juce::String& name);
-    void stepPreset (int delta);                                // fleches de la barre : usine puis utilisateur
-    juce::String presetName() const { const juce::ScopedLock sl (nameLock); return currentName; }
-    bool presetIsFactory() const { return factoryIndex.load() >= 0; }
-    bool presetIsModified() const { return modified.load(); }
-    void markModified() { modified = true; ++presetCounter; }
-    std::atomic<int> presetCounter { 0 };
+    static bool isPresetParam (const juce::String& id);          // reglage enregistre dans les presets (ni footswitch, ni jeu au pied)
+    void markModified() { currentPreset = NineHandsPresets::editedIndex; }       // son nom reste affiche, suivi de « * »
+    std::atomic<int> currentPreset { 0 };                        // 0.. usine, puis userIndex / editedIndex de NineHandsPresets.h
+    std::atomic<int> presetCounter { 0 };                        // +1 a chaque preset charge
+    void writePreset (juce::XmlElement&) const;        // presets du dossier choisi (NineHandsPresets.h)
+    void readPreset (const juce::XmlElement&);
+    NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
+                                        [this] { currentPreset = NineHandsPresets::userIndex; ++presetCounter; }, [] (NineHandsPresets::Library& l) { importOldPresets (l); } };
+    static void importOldPresets (NineHandsPresets::Library&);   // presets d'avant : dossier « User Presets » et emplacements User 1-9
 
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
@@ -103,7 +102,6 @@ public:
     static juce::String defaultArpSeq();
     void setArpStep (int i, std::uint32_t v) { arpSteps[juce::jlimit (0, 15, i)].store (v); markModified(); }
     int arpPlayingStep() const { return engine.arpPlayStep.load (std::memory_order_relaxed); }   // taille choisie au menu pour ce projet (0..2), -1 = taille par defaut choisie
-    std::atomic<int> uiHeight { 0 };
 
 private:
     void timerCallback() override;                 // anti-gel : vide la file des valeurs demandees par le MIDI
@@ -125,11 +123,6 @@ private:
     juce::int64 sampleClock = 0;
     std::atomic<int> pendingProgram { -1 };
 
-    std::atomic<int> factoryIndex { 0 };
-    std::atomic<bool> modified { false };
-    juce::String currentName { "Future Funk" };
-    juce::CriticalSection nameLock;
-    void setName (const juce::String& n, int factory) { { const juce::ScopedLock sl (nameLock); currentName = n; } factoryIndex = factory; modified = false; ++presetCounter; }
 
     std::atomic<float>* raw[64] {};   // >= nombre d identifiants de rawIds (42 en 1.9.0, verifie par static_assert)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SynthetikaProcessor)

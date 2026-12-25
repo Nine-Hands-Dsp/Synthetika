@@ -1,6 +1,5 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "NineHandsFolder.h"
 
 using namespace juce;
 
@@ -11,7 +10,7 @@ static const SynthPreset factoryPresets[] =
 {
     //  nom                    in   mix  out | synth mix  eng i1   i2  | dist gain mode pos | mod dpt mix | ring Hz   mix | crush %  bits | verb ms mix | order
     { "Future Funk", 0, 100, 0, true, 100, 0, 7, 12, true, 25, 0, 0, false, 30, 50, false, 440, 50, false, 0, 24, false, 220, 22, 0 },
-    { " Bass",            0, 100,  0,  true, 100, 0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 30, 0 },
+    { "Synth Bass",       0, 100,  0,  true, 100, 0,  7,  12,   false, 30, 0, 0,   false, 30, 50,  false, 440, 50,  false, 0, 24,   false, 300, 30, 0 },
     { "Fifths & Octave", 0, 100, 0, true, 100, 4, 7, 12, false, 30, 0, 0, true, 35, 60, false, 440, 50, false, 0, 24, true, 380, 20, 0 },
     { "Analog Lead", 0, 100, 0, true, 100, 2, 7, 12, true, 32, 2, 1, true, 18, 40, false, 440, 50, false, 0, 24, true, 320, 16, 0 },
     { "Vintage Keys", 0, 100, 0, true, 90, 1, 7, 12, false, 30, 0, 0, true, 25, 50, false, 440, 50, false, 0, 24, false, 200, 20, 0 },
@@ -251,8 +250,8 @@ void SynthetikaProcessor::timerCallback()
     bool any = false;
     for (int i = 0; i < numLearn; ++i)
         if (pendingSet[i].exchange (false, std::memory_order_acquire))
-            if (auto* prm = learnParam[i]) { prm->setValueNotifyingHost (pendingValue[i].load (std::memory_order_relaxed)); any = true; }
-    if (any) { modified = true; ++presetCounter; }
+            if (auto* prm = learnParam[i]) { prm->setValueNotifyingHost (pendingValue[i].load (std::memory_order_relaxed)); any = any || isPresetParam (learnDef (i).id); }
+    if (any) markModified();
     const int pp = pendingProgram.exchange (-1);
     if (pp >= 0) applyFactoryPreset (pp);
 }
@@ -498,7 +497,7 @@ void SynthetikaProcessor::applyFactoryPreset (int i)
 {
     i = jlimit (0, getNumFactoryPresets() - 1, i);
     applyPreset (factoryPresets[(size_t) i]);
-    setName (factoryPresets[(size_t) i].name, i);
+    currentPreset = i; presets.noteFactory (i); ++presetCounter;
 }
 
 void SynthetikaProcessor::setCurrentProgram (int i)
@@ -507,20 +506,14 @@ void SynthetikaProcessor::setCurrentProgram (int i)
     else pendingProgram = i;
 }
 
-File SynthetikaProcessor::userPresetFolder()
+void SynthetikaProcessor::importOldPresets (NineHandsPresets::Library& l)
 {
-    return File::getSpecialLocation (File::userApplicationDataDirectory)
-             .getChildFile (nhd::folderName()).getChildFile ("Synthetika").getChildFile ("User Presets");
+    const auto dir = l.appData().getChildFile ("Synthetika");
+    for (const auto& f : dir.getChildFile ("User Presets").findChildFiles (File::findFiles, false, "*.preset"))
+        if (const auto x = XmlDocument::parse (f)) l.importPreset (f.getFileNameWithoutExtension(), *x);
+    l.importSlots (dir.getChildFile ("UserPresets.xml"));
 }
 
-StringArray SynthetikaProcessor::userPresetNames() const
-{
-    StringArray names;
-    for (const auto& f : userPresetFolder().findChildFiles (File::findFiles, false, "*.preset"))
-        names.add (f.getFileNameWithoutExtension());
-    names.sortNatural();
-    return names;
-}
 
 static const char* const presetParamIds[] = { "input", "mix", "output", "synthOn", "synthMix", "engine", "int1", "int2", "distOn", "distGain", "distMode", "distPos",
                                               "modOn", "modDepth", "modMix", "ringOn", "ringFreq", "ringMix", "crushOn", "crush", "bits", "verbOn", "verbTime", "verbMix", "order",
@@ -528,56 +521,31 @@ static const char* const presetParamIds[] = { "input", "mix", "output", "synthOn
                                               "swell", "arpOn", "arpPattern", "arpRate", "arpOct", "arpTempo", "verbBloom",
                                               "arpGate", "arpSwing", "arpLength", "arpStepMode", "droneMode", "droneTime" };   // octaver et TRACK (1.8.0), nappes et arpege (1.9.0)
 
-bool SynthetikaProcessor::saveUserPreset (const String& nameIn)
+bool SynthetikaProcessor::isPresetParam (const String& id)
 {
-    const auto name = File::createLegalFileName (nameIn.trim());
-    if (name.isEmpty() || name.equalsIgnoreCase ("Default")) return false;
-    auto dir = userPresetFolder(); dir.createDirectory();
-    XmlElement x ("SynthetikaPreset");
-    x.setAttribute ("name", name);
+    for (auto* p : presetParamIds) if (id == p) return true;
+    return false;
+}
+
+void SynthetikaProcessor::writePreset (juce::XmlElement& x) const
+{
     for (auto* id : presetParamIds) x.setAttribute (id, (double) plain (id));
     x.setAttribute ("arpSeq", arpSeqText());
-    const bool ok = x.writeTo (dir.getChildFile (name + ".preset"));
-    if (ok) setName (name, -1);
-    return ok;
 }
 
-bool SynthetikaProcessor::loadUserPreset (const String& name)
+void SynthetikaProcessor::readPreset (const juce::XmlElement& x)
 {
-    auto x = XmlDocument::parse (userPresetFolder().getChildFile (name + ".preset"));
-    if (x == nullptr) return false;
-    for (auto* id : presetParamIds) if (x->hasAttribute (id)) setParamValue (id, (float) x->getDoubleAttribute (id));
-    setArpSeqText (x->hasAttribute ("arpSeq") ? x->getStringAttribute ("arpSeq") : defaultArpSeq());
-    setName (name, -1);
-    return true;
+    for (auto* id : presetParamIds) if (x.hasAttribute (id)) setParamValue (id, (float) x.getDoubleAttribute (id));
+    setArpSeqText (x.hasAttribute ("arpSeq") ? x.getStringAttribute ("arpSeq") : defaultArpSeq());
 }
 
-bool SynthetikaProcessor::deleteUserPreset (const String& name)
-{
-    const bool ok = userPresetFolder().getChildFile (name + ".preset").deleteFile();
-    if (ok && presetName() == name && ! presetIsFactory()) { modified = true; ++presetCounter; }
-    return ok;
-}
-
-void SynthetikaProcessor::stepPreset (int delta)
-{
-    // liste : presets d'usine puis presets utilisateur
-    const auto users = userPresetNames();
-    const int nf = getNumFactoryPresets(), total = nf + users.size();
-    int cur = factoryIndex.load();
-    if (cur < 0) { const int u = users.indexOf (presetName()); cur = u >= 0 ? nf + u : (delta > 0 ? -1 : 0); }
-    const int next = ((cur + delta) % total + total) % total;
-    if (next < nf) applyFactoryPreset (next); else loadUserPreset (users[next - nf]);
-}
 
 //==============================================================================
 void SynthetikaProcessor::getStateInformation (MemoryBlock& dest)
 {
     auto state = apvts.copyState();
-    state.setProperty ("presetName", presetName(), nullptr);
-    state.setProperty ("presetFactory", factoryIndex.load(), nullptr);
-    state.setProperty ("presetModified", modified.load(), nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    state.setProperty ("currentPreset", currentPreset.load(), nullptr);
+    presets.store (state);
     state.setProperty ("arpSeq", arpSeqText(), nullptr);
     for (int i = 0; i < numLearn; ++i) state.setProperty (String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
@@ -590,19 +558,13 @@ void SynthetikaProcessor::setStateInformation (const void* data, int size)
         {
             auto state = ValueTree::fromXml (*xml);
             for (int i = 0; i < numLearn; ++i) ccMap[i].store (jlimit (-1, 127, (int) state.getProperty (String ("cc_") + learnDef (i).id, -1)));
-            uiHeight = (int) state.getProperty ("uiHeight", 0);
-            {
-                // v1.3 : taille du menu ; ancien projet : sa hauteur si c'est une des trois tailles du menu (495 / 557 / 743)
-                int idx = -1;
-                const int hs[3] = { 495, 557, 743 };
-                for (int i = 0; i < 3; ++i) if (uiHeight.load() > 0 && std::abs (uiHeight.load() - hs[i]) <= 2) idx = i;
-                uiSizeIdx = juce::jlimit (-1, 2, (int) state.getProperty ("uiSize", idx));
-                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
-            }
             apvts.replaceState (state);
             setArpSeqText (state.getProperty ("arpSeq", defaultArpSeq()).toString());
-            setName (state.getProperty ("presetName", "Future Funk").toString(), (int) state.getProperty ("presetFactory", 0));
-            modified = (bool) state.getProperty ("presetModified", false);
+            const bool old = ! state.hasProperty ("basePreset");
+            const auto oldName = state.getProperty ("presetName", getFactoryPreset (0).name).toString();       // « Synth Bass » : avant, un nom vide de sens
+            currentPreset = presets.restoreNamed (state, oldName == " Bass" ? String ("Synth Bass") : oldName, getNumFactoryPresets(), [] (int i) { return getFactoryPreset (i).name; });
+            if (old && (bool) state.getProperty ("presetModified", false)) markModified();
+            ++presetCounter;
         }
 }
 

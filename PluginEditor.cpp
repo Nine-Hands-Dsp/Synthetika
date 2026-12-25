@@ -1,8 +1,5 @@
 #include "PluginEditor.h"
-#include "NineHandsUserPresets.h"
 #include "BinaryData.h"
-#include "WigaWindowSize.h"
-#include "NineHandsGlow.h"
 
 using namespace juce;
 
@@ -433,6 +430,8 @@ SynthetikaEditor::SynthetikaEditor (SynthetikaProcessor& p)
     setSize (roundToInt ((float) jlimit (defaultH, maxH, startH) * baseW / baseH), jlimit (defaultH, maxH, startH));
     sizeReady = true;
     rebuildCaches();
+    lastPresetCounter = proc.presetCounter.load();
+    presetLine = buildPresetLine();
     startTimerHz (30);
 }
 
@@ -755,36 +754,27 @@ void SynthetikaEditor::drawModuleControls (Graphics& g, int m, float dx)
 void SynthetikaEditor::drawPresetBar (Graphics& g)
 {
     const auto r = layout::presetRect;
-    const float a = statusAlpha, pa = 1.0f - a;
     g.setColour (Colour (0xff0e0c12)); g.fillRoundedRectangle (r.expanded (1.5f), r.getHeight() * 0.5f + 1.5f);
     g.setColour (Colour (0xff040406)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
     g.setColour (Colour (0xff9691a0).withAlpha (hoverPreset != 0 ? 0.85f : 0.6f));
     g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
     const Font f (FontOptions (medFace).withPointHeight (layout::presetFont));
     const float aw = 34.0f;
-    if (pa > 0.0f)
+    for (int s = 0; s < 2; ++s)
     {
-        for (int s = 0; s < 2; ++s)
-        {
-            const auto ar = s == 0 ? r.withWidth (aw) : r.withTrimmedLeft (r.getWidth() - aw);
-            const auto c = ar.getCentre(); const float sz = 5.5f;
-            Path p;
-            if (s == 0) p.addTriangle (c.x - sz, c.y, c.x + sz, c.y - 6, c.x + sz, c.y + 6);
-            else        p.addTriangle (c.x + sz, c.y, c.x - sz, c.y - 6, c.x - sz, c.y + 6);
-            const bool hot = hoverPreset == (s == 0 ? 1 : 3);
-            g.setColour (Colours::white.withAlpha ((hot ? 1.0f : 0.6f) * pa));
-            g.fillPath (p);
-        }
-        g.setFont (f);
-        g.setColour ((midiFlash > 0 ? Colour (0xffff8fc4) : Colour (0xffebebf0)).withAlpha (pa * (hoverPreset == 2 ? 1.0f : 0.94f)));
-        g.drawFittedText (presetLine, r.reduced (aw, 0).toNearestInt(), Justification::centred, 1, 0.6f);
+        const auto ar = s == 0 ? r.withWidth (aw) : r.withTrimmedLeft (r.getWidth() - aw);
+        const auto c = ar.getCentre(); const float sz = 5.5f;
+        Path p;
+        if (s == 0) p.addTriangle (c.x - sz, c.y, c.x + sz, c.y - 6, c.x + sz, c.y + 6);
+        else        p.addTriangle (c.x + sz, c.y, c.x - sz, c.y - 6, c.x - sz, c.y + 6);
+        const bool hot = hoverPreset == (s == 0 ? 1 : 3);
+        g.setColour (Colours::white.withAlpha (hot ? 1.0f : 0.6f));
+        g.fillPath (p);
     }
-    if (a > 0.0f)
-    {
-        g.setFont (f);
-        g.setColour (Colour (0xffebebf0).withAlpha (a));
-        g.drawFittedText (statusLine, r.reduced (r.getHeight() * 0.5f, 0).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
+    g.setFont (f);
+    const bool status = statusAlpha > 0.0f;                    // la ligne d'etat remplace le nom du preset entre les fleches
+    g.setColour (status ? Colour (0xffebebf0) : (midiFlash > 0 ? Colour (0xffff8fc4) : Colour (0xffebebf0)).withAlpha (hoverPreset == 2 ? 1.0f : 0.94f));
+    g.drawFittedText (status ? statusLine : presetLine, r.reduced (aw, 0).toNearestInt(), Justification::centred, 1, 0.6f);
     // icones enregistrer / supprimer sur leurs touches
     const Colour ic (0xffdcdad4);
     {
@@ -797,7 +787,7 @@ void SynthetikaEditor::drawPresetBar (Graphics& g)
     }
     {
         const auto c = layout::delC;
-        const bool canDelete = ! proc.presetIsFactory();
+        const bool canDelete = userPresets.canDelete();
         g.setColour (ic.withAlpha (canDelete ? 1.0f : 0.35f));
         g.fillRect (c.x - 6.0f, c.y - 4.0f, 12.0f, 13.0f);
         g.fillRect (c.x - 8.0f, c.y - 7.5f, 16.0f, 2.0f);
@@ -1003,6 +993,7 @@ void SynthetikaEditor::timerCallback()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
     else if (resizeSettle == 0 && now - lastScaleCheckMs > 250.0)
     {
@@ -1033,19 +1024,13 @@ void SynthetikaEditor::timerCallback()
     }
     const int pc = proc.presetCounter.load();
     const bool presetChanged = pc != lastPresetCounter;
-    if (presetChanged)
-    {
-        lastPresetCounter = pc;
-        presetLine = proc.presetName() + (proc.presetIsModified() ? " *" : "");
-        nChanged = 0; statusUntil = 0;
-        askRepaintUnits (layout::presetRect.expanded (60, 4));
-    }
+    if (presetChanged) { lastPresetCounter = pc; nChanged = 0; statusUntil = 0; }        // preset charge : son nom tout de suite
     if (nChanged == 1 && ! presetChanged)
     {
         showStatus (watchIds[changed]);
-        const String cid (watchIds[changed]);
-        if (cid != "gate" && cid != "padHold" && cid != "padDrone") proc.markModified();   // gate, HOLD et DRONE : hors presets (jeu au pied)
+        if (SynthetikaProcessor::isPresetParam (watchIds[changed])) proc.markModified();   // gate, HOLD, DRONE et footswitch : hors presets
     }
+    if (const auto pl = buildPresetLine(); pl != presetLine) { presetLine = pl; askRepaintUnits (layout::presetRect.expanded (60, 4)); }
     if (discrete) repaint();
 
     // MIDI Learn : attente puis confirmation dans la ligne d'etat
@@ -1057,12 +1042,10 @@ void SynthetikaEditor::timerCallback()
     if (mc != lastMidi) { lastMidi = mc; midiFlash = 6; }
     if (midiFlash > 0 && --midiFlash == 0) askRepaintUnits (layout::presetRect.expanded (3));
 
-    const float target = now < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (target - statusAlpha) * (target > statusAlpha ? 0.45f : 0.25f);
-    if (statusAlpha < 0.005f) statusAlpha = 0; if (statusAlpha > 0.995f) statusAlpha = 1;
-    if (std::abs (statusAlpha - drawnStatus) > 0.003f || (statusAlpha > 0 && nChanged > 0))
+    statusAlpha = now < statusUntil && statusLine.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
+    if (std::abs (statusAlpha - drawnStatus) > 0.003f || (statusAlpha > 0 && (nChanged > 0 || statusLine != drawnStatusLine)))
     {
-        drawnStatus = statusAlpha;
+        drawnStatus = statusAlpha; drawnStatusLine = statusLine;
         askRepaintUnits (layout::presetRect.expanded (3));
     }
 
@@ -1167,15 +1150,15 @@ void SynthetikaEditor::mouseDown (const MouseEvent& e)
     const auto u = e.position / unitScale();
     const auto h = hitAt (u);
     if (e.mods.isPopupMenu()) { showContextMenu (learnIndexForHit (h)); return; }
-    if (statusAlpha > 0.0f && layout::presetRect.contains (u)) statusUntil = 0;     // la ligne d'etat ne bloque pas les clics
+    if (layout::presetRect.contains (u)) statusUntil = 0;     // la ligne d'etat ne bloque pas les clics
     pressedHit = h;
     switch (h.kind)
     {
-        case hPresetPrev: proc.stepPreset (-1); break;
-        case hPresetNext: proc.stepPreset (1); break;
+        case hPresetPrev: stepPreset (-1); break;
+        case hPresetNext: stepPreset (1); break;
         case hPresetName: showPresetMenu(); break;
-        case hSave:       askSavePreset(); break;
-        case hDelete:     askDeletePreset(); break;
+        case hSave:       userPresets.saveNew(); break;
+        case hDelete:     userPresets.deleteCurrent(); break;
         case hEngine:     setChoice ("engine", h.a); break;
         case hMode:       setChoice ("distMode", h.a); break;
         case hPrePost:
@@ -1294,62 +1277,39 @@ void SynthetikaEditor::openDrum (int which)
     drum->grabKeyboardFocus();
 }
 
+String SynthetikaEditor::buildPresetLine() const
+{
+    return proc.presets.line (proc.currentPreset.load(), SynthetikaProcessor::getNumFactoryPresets(), [] (int i) { return SynthetikaProcessor::getFactoryPreset (i).name; });
+}
+
+void SynthetikaEditor::stepPreset (int delta)
+{
+    userPresets.step (delta, proc.currentPreset.load(), SynthetikaProcessor::getNumFactoryPresets(), [this] (int i) { proc.applyFactoryPreset (i); });
+}
+
+void SynthetikaEditor::say (const String& s)
+{
+    statusLine = s.toUpperCase();
+    statusUntil = Time::getMillisecondCounterHiRes() + 1800.0;
+    lastPresetCounter = proc.presetCounter.load();
+}
+
 void SynthetikaEditor::showPresetMenu()
 {
     PopupMenu m;
-    m.addSectionHeader ("Factory presets");
-    for (int i = 0; i < SynthetikaProcessor::getNumFactoryPresets(); ++i)
-        m.addItem (100 + i, SynthetikaProcessor::getFactoryPreset (i).name, true, proc.presetIsFactory() && proc.getCurrentProgram() == i);
-    const auto users = proc.userPresetNames();
-    if (! users.isEmpty())
-    {
-        m.addSectionHeader ("User presets");
-        for (int i = 0; i < users.size(); ++i) m.addItem (1000 + i, users[i], true, ! proc.presetIsFactory() && proc.presetName() == users[i]);
-    }
-    m.addSeparator();
-    m.addItem (90, "Save preset...");
     m.setLookAndFeel (&menuLnf);
-    m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (scaled (layout::presetRect))),
-        [safe = Component::SafePointer<SynthetikaEditor> (this), users] (int r)
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, amber, "Presets", buildPresetLine());
+    m.addSectionHeader ("Factory Presets");
+    for (int i = 0; i < SynthetikaProcessor::getNumFactoryPresets(); ++i)
+        NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + SynthetikaProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
+    m.addSeparator();
+    userPresets.add (m, proc.currentPreset.load());
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (scaled (layout::presetRect))),
+        [safe = Component::SafePointer<SynthetikaEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
-            if (r == 90) safe->askSavePreset();
-            else if (r >= 100 && r < 1000) safe->proc.applyFactoryPreset (r - 100);
-            else if (r >= 1000) safe->proc.loadUserPreset (users[r - 1000]);
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
+            if (r >= 100 && r < 1000) safe->proc.applyFactoryPreset (r - 100);
         });
-}
-
-void SynthetikaEditor::askSavePreset()
-{
-    auto* aw = new AlertWindow ("Save preset", "Name of the user preset:", MessageBoxIconType::NoIcon, this);
-    aw->addTextEditor ("name", proc.presetIsFactory() ? proc.presetName() + " (user)" : proc.presetName());
-    if (auto* te = aw->getTextEditor ("name")) te->setLookAndFeel (&menuLnf);   // clic droit : menu standard du plugin
-    aw->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
-    aw->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
-    aw->enterModalState (true, ModalCallbackFunction::create ([safe = Component::SafePointer<SynthetikaEditor> (this), aw] (int r)
-    {
-        if (safe == nullptr || r != 1) return;
-        const auto name = aw->getTextEditorContents ("name").trim();
-        if (name.equalsIgnoreCase ("Default")) { AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Save preset", "\"Default\" is reserved."); return; }
-        const auto file = SynthetikaProcessor::userPresetFolder().getChildFile (File::createLegalFileName (name) + ".preset");
-        if (file.existsAsFile())
-        {
-            AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Save preset", "Overwrite \"" + name + "\"?", "Overwrite", "Cancel", safe.getComponent(),
-                ModalCallbackFunction::create ([safe, name] (int ok) { if (ok && safe != nullptr) safe->proc.saveUserPreset (name); }));
-        }
-        else safe->proc.saveUserPreset (name);
-    }), true);
-}
-
-void SynthetikaEditor::askDeletePreset()
-{
-    if (proc.presetIsFactory()) return;       // les presets d'usine ne se suppriment pas
-    const auto name = proc.presetName();
-    AlertWindow::showOkCancelBox (MessageBoxIconType::QuestionIcon, "Delete preset", "Delete \"" + name + "\"?", "Delete", "Cancel", this,
-        ModalCallbackFunction::create ([safe = Component::SafePointer<SynthetikaEditor> (this), name] (int ok)
-        {
-            if (ok && safe != nullptr) { safe->proc.deleteUserPreset (name); safe->repaint(); }
-        }));
 }
 
 //==============================================================================
@@ -1366,7 +1326,7 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
     using namespace NineHandsMenu;
     PopupMenu menu;
     menu.setLookAndFeel (&menuLnf);
-    auto ccText = [this] (int i) { const int cc = proc.ccMap[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("not assigned"); };
+    auto ccText = [this] (int i) { const int cc = proc.ccMap[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned"); };
     const int lt = proc.learnTarget.load();
     if (learnIdx >= 0)
     {
@@ -1375,21 +1335,21 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
         addHeader (menu, menuLnf.f, icoKnob, amber, name, "MIDI: " + ccText (learnIdx));
         menu.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         menu.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccMap[learnIdx].load() >= 0);
-        menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        menu.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         const String lid (SynthetikaProcessor::learnDef (learnIdx).id);
-        if (lid.startsWith ("arp")) { menu.addSeparator(); menu.addItem (1300, "Edit arpeggio steps..."); }
+        if (lid.startsWith ("arp")) { menu.addSeparator(); menu.addItem (1300, "Edit Arpeggio Steps..."); }
         if (lid == "padDrone")
         {
             // reglages du drone : seulement ici, au clic droit sur l'interrupteur DRONE
             const int dm = roundToInt (proc.plain ("droneMode")), dt = roundToInt (proc.plain ("droneTime"));
             menu.addSeparator();
-            menu.addSectionHeader ("Drone sound");
-            NineHandsMenu::addItem (menu, 1311, "Note (freeze of the played note)", NineHandsMenu::icoDot, true, dm == 1);
-            NineHandsMenu::addItem (menu, 1310, "Texture (each note played stacks up)", NineHandsMenu::icoDot, true, dm == 0);
+            menu.addSectionHeader ("Drone Sound");
+            NineHandsMenu::addItem (menu, 1311, "Note (Freeze Of The Played Note)", NineHandsMenu::icoDot, true, dm == 1);
+            NineHandsMenu::addItem (menu, 1310, "Texture (Each Note Played Stacks Up)", NineHandsMenu::icoDot, true, dm == 0);
             PopupMenu dur;
             const char* durs[6] = { "2 s", "5 s", "10 s", "20 s", "30 s", "60 s" };
             for (int i = 0; i < 6; ++i) NineHandsMenu::addItem (dur, 1320 + i, durs[i], NineHandsMenu::icoDot, true, dt == i);
-            menu.addSubMenu ("Texture note length", dur, dm == 0);
+            menu.addSubMenu ("Texture Note Length", dur, dm == 0);
             const int li2 = SynthetikaProcessor::learnIndexOf ("droneMode"), li3 = SynthetikaProcessor::learnIndexOf ("droneTime");
             menu.addSeparator();
             menu.addItem (1000 + li2, "MIDI Learn: Drone Sound (" + ccText (li2) + ")", true, lt == li2);
@@ -1398,20 +1358,20 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
         return menu;
     }
 
-    addHeader (menu, menuLnf.f, icoPedal, amber, "Synthetika", "Guitar synth  v" + String (JucePlugin_VersionString));
+    addHeader (menu, menuLnf.f, icoPedal, amber, "Synthetika", "Guitar Synth  v" + String (JucePlugin_VersionString));
     PopupMenu factory;
     for (int i = 0; i < SynthetikaProcessor::getNumFactoryPresets(); ++i)
-        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + SynthetikaProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.presetIsFactory() && proc.getCurrentProgram() == i);
-    menu.addSubMenu ("Factory presets", factory);
-    NineHandsUserPresets::addMenus (menu, JucePlugin_Name, 2100, 2200, -1);      // presets utilisateur User 1-9 (fichier commun)
+        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + SynthetikaProcessor::getFactoryPreset (i).name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
+    menu.addSubMenu ("Factory Presets", factory);
+    userPresets.add (menu, proc.currentPreset.load());
     menu.addSeparator();
 
     PopupMenu order;
-    order.addSectionHeader ("Effect order");
+    order.addSectionHeader ("Effect Order");
     if (auto* c = dynamic_cast<AudioParameterChoice*> (proc.apvts.getParameter ("order")))
         for (int i = 0; i < c->choices.size(); ++i) order.addItem (60 + i, c->choices[i], true, c->getIndex() == i);
     menu.addSubMenu ("Settings", order);
-    menu.addItem (1300, "Edit arpeggio steps...");
+    menu.addItem (1300, "Edit Arpeggio Steps...");
     menu.addSeparator();
 
     PopupMenu midi;
@@ -1419,15 +1379,15 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
     for (int i = 0; i < SynthetikaProcessor::numLearn; ++i)
         NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + learnLabel (SynthetikaProcessor::learnDef (i).name) + " (" + ccText (i) + ")", (i == 25) ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
     const char* names[numSizes] = { "60 %", "75 %", "100 %" };
     const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    menu.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
-    menu.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPercent));
+    menu.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    menu.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPercent));
     return menu;
 }
 
@@ -1435,20 +1395,17 @@ void SynthetikaEditor::showContextMenu (int learnIdx)
 {
     auto menu = buildContextMenu (learnIdx);
     menu.showMenuAsync (PopupMenu::Options().withMousePosition(),
-        [safe = Component::SafePointer<SynthetikaEditor> (this), users = proc.userPresetNames()] (int r)
+        [safe = Component::SafePointer<SynthetikaEditor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0 || r == 9001) return;
+            if (safe == nullptr || r == 0 || r == 9001 || safe->userPresets.handle (r)) return;
             auto& ed = *safe; auto& pr = ed.proc;
             int inst = pr.uiSizeIdx.load();
             const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst);
             if (sz >= 0) { pr.uiSizeIdx = inst; ed.setScaledHeight (sizeHeight (sz)); return; }
-            if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { ed.glowPercent = pc; ed.repaint(); return; }
+            if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { ed.glowPercent = pc; ed.repaint(); ed.say ("Glow  " + String (pc) + " %"); return; }
             if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) ed.setChoice ("midiFsMode", r == NineHandsWindow::idMomentary ? 1 : 0);
             else if (r >= 60 && r < 66) ed.setChoice ("order", r - 60);
-            else if (r == 90) ed.askSavePreset();
             else if (r >= 100 && r < 1000) pr.applyFactoryPreset (r - 100);
-            else if (r > 2100 && r < 2110) NineHandsUserPresets::load (pr, JucePlugin_Name, r - 2100);
-            else if (r > 2200 && r < 2210) NineHandsUserPresets::save (pr, JucePlugin_Name, r - 2200, { "footswitch", "midiFsMode" });
             else if (r >= 1000 && r < 1000 + SynthetikaProcessor::numLearn) pr.learnTarget.store (r - 1000);
             else if (r >= 1100 && r < 1100 + SynthetikaProcessor::numLearn) pr.ccMap[r - 1100].store (-1);
             else if (r == 1200) pr.learnTarget.store (-1);

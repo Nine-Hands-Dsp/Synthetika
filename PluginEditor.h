@@ -121,8 +121,9 @@ public:
     juce::PopupMenu buildContextMenu (int learnIdx = -1);   // menu clic droit (aussi pour l'outil de controle des menus)
 private:
     void showPresetMenu();
-    void askSavePreset();
-    void askDeletePreset();
+    void stepPreset (int delta);
+    void say (const juce::String&);                        // message bref a la place du nom du preset
+    juce::String buildPresetLine() const;
     void openDrum (int which);
     void toggleParam (const char* id);
     void setChoice (const char* id, int idx);
@@ -134,6 +135,8 @@ private:
     SynthetikaProcessor& proc;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { say (s); } };
     juce::Typeface::Ptr boldFace, medFace;
     juce::Image background, bgScaled, columns[3], columnsScaled[3];
     juce::Image keyEngUp[6], keyEngDn[6], keyModeUp, keyModeDn, swOnOff, swOnOn, swPPOff, swPPOn, fsRefl;
@@ -162,7 +165,7 @@ private:
     // etat affiche
     float lastVals[64] {};
     int lastPresetCounter = -1;
-    juce::String presetLine, statusLine;
+    juce::String presetLine, statusLine, drawnStatusLine;
     double statusUntil = 0;
     float statusAlpha = 0, drawnStatus = -1;
     float ledIn = 0, ledOut = 0, fsLevel = 0, drawnLedIn = -1, drawnLedOut = -1, drawnFs = -1, ledGate = 0, drawnLedGate = -1;

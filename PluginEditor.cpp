@@ -426,8 +426,8 @@ SynthetikaEditor::SynthetikaEditor (SynthetikaProcessor& p)
     setOpaque (true);
     // taille a la reouverture : celle de cette instance si elle a deja ete ouverte, sinon la taille par defaut choisie
     // (lue AVANT le premier setSize, qui passe par resized() et ecraserait la valeur memorisee)
-    const int startH = sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes));
-    setSize (roundToInt ((float) jlimit (defaultH, maxH, startH) * baseW / baseH), jlimit (defaultH, maxH, startH));
+    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setScaledHeight (h); });
     sizeReady = true;
     rebuildCaches();
     lastPresetCounter = proc.presetCounter.load();
@@ -993,7 +993,7 @@ void SynthetikaEditor::timerCallback()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setScaledHeight (h); });
+    sizeKeeper.tick();
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
     else if (resizeSettle == 0 && now - lastScaleCheckMs > 250.0)
     {
@@ -1384,9 +1384,7 @@ PopupMenu SynthetikaEditor::buildContextMenu (int learnIdx)
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
-    const char* names[numSizes] = { "60 %", "75 %", "100 %" };
-    const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    menu.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    menu.addSubMenu ("Plugin Size", sizeKeeper.menu());
     menu.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPercent));
     return menu;
 }
@@ -1399,9 +1397,7 @@ void SynthetikaEditor::showContextMenu (int learnIdx)
         {
             if (safe == nullptr || r == 0 || r == 9001 || safe->userPresets.handle (r)) return;
             auto& ed = *safe; auto& pr = ed.proc;
-            int inst = pr.uiSizeIdx.load();
-            const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst);
-            if (sz >= 0) { pr.uiSizeIdx = inst; ed.setScaledHeight (sizeHeight (sz)); return; }
+            if (ed.sizeKeeper.handle (r)) return;
             if (const int pc = NineHandsWindow::handleGlow (r, JucePlugin_Name)) { ed.glowPercent = pc; ed.repaint(); ed.say ("Glow  " + String (pc) + " %"); return; }
             if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) ed.setChoice ("midiFsMode", r == NineHandsWindow::idMomentary ? 1 : 0);
             else if (r >= 60 && r < 66) ed.setChoice ("order", r - 60);

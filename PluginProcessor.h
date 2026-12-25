@@ -4,6 +4,7 @@
 #include <atomic>
 #include "SynthDSP.h"
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 // SYNTHETIKA (NINE HANDS | DSP) - synthe guitare.
@@ -94,7 +95,7 @@ public:
 
     // ---------------- affichage ----------------
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, trackedHz { 0.0f }, gateLevel { 0.0f };
-    std::atomic<int> uiSizeIdx { -1 };
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     // motif STEPS de l'arpegiateur : 16 pas (pad::ArpStep::pack), lus sans verrou par le thread audio
     std::atomic<std::uint32_t> arpSteps[16];
     juce::String arpSeqText() const;
